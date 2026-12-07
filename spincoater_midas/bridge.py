@@ -1,9 +1,14 @@
 """Put the PC between keypad and mainboard on JP4 (wiring B).
 
-Two RS-232 cables replace the Blue and White wires. Cable 1 faces the
+Two RS-232 lines replace the Blue and White wires. One faces the
 keypad: it receives keypad frames and sends mainboard frames to the
-keypad. Cable 2 faces the mainboard: it sends keypad frames to the
+keypad. The other faces the mainboard: it sends keypad frames to the
 mainboard and receives mainboard frames.
+
+Each line is a channel of a WIZ752SR serial-to-Ethernet board, opened
+as ``socket://HOST:PORT`` (channel 0, port 5000, faces the mainboard;
+channel 1, port 5001, faces the keypad). A local serial device path
+works too.
 
 Modes:
     listen   Read both cables, write nothing.
@@ -19,6 +24,7 @@ the keypad frame, either side goes quiet, or the vacuum reading drops.
 import argparse
 import csv
 import datetime
+import socket
 import time
 from dataclasses import dataclass, replace
 
@@ -40,6 +46,17 @@ default_min_vacuum = 400
 # How long `run` waits for the operator to switch the vacuum on.
 ready_timeout_seconds = 60.0
 countdown_seconds = 3
+# WIZ752SR channels (TCP server ports): channel 0 faces the mainboard,
+# channel 1 the keypad (bench, 2026-12-07).
+mainboard_tcp_port = 5000
+keypad_tcp_port = 5001
+# Wait this long between attempts to reopen a lost line.
+reconnect_seconds = 1.0
+# Reopen a line that has been silent this long. An unanswered keypad
+# repeats its frame every 2.1 s, so a live line is never this quiet; a
+# line that is, is most likely a TCP connection the board has dropped
+# (power cycle, cable pulled) without the PC noticing.
+stale_link_seconds = 5.0
 
 
 def stop_frame(baseline: jp4.KeypadCommand) -> bytes:
@@ -63,23 +80,100 @@ def stop_frame(baseline: jp4.KeypadCommand) -> bytes:
 
 
 class Link:
-    """One serial cable with its frame splitter."""
+    """One serial line with its frame splitter.
 
-    def __init__(self, port, name: str) -> None:
+    A line that fails (a TCP connection dropped, a USB cable pulled) is
+    closed instead of raising: it then reads nothing and drops what is
+    sent, so the bridge sees it as a quiet side and stops any run. With
+    ``reopen`` it is opened again every `reconnect_seconds`, and also
+    when it has been silent for `stale_link_seconds`.
+
+    Args:
+        port: Open port, or None to start closed.
+        name: ``"keypad"`` or ``"mainboard"``, for the log.
+        reopen: Optional function that opens the line again and
+            returns the new port.
+        clock: Monotonic clock in seconds.
+        record: Function ``(event, detail)`` for the session log.
+    """
+
+    def __init__(
+        self,
+        port,
+        name: str,
+        reopen=None,
+        clock=time.monotonic,
+        record=None,
+    ) -> None:
         self.port = port
         self.name = name
+        self.reopen = reopen
+        self.clock = clock
+        self.record = record or (lambda event, detail="": None)
         self.splitter = jp4.FrameSplitter()
+        self.next_attempt = clock()
+        self.last_rx_time = clock()
+
+    @property
+    def connected(self) -> bool:
+        """True while the line is open."""
+        return self.port is not None
+
+    def drop(self, error: Exception) -> None:
+        """Close a failed line; `poll` reopens it later."""
+        self.record("link_lost", f"{self.name}: {error}")
+        try:
+            self.port.close()
+        except Exception:  # noqa: BLE001 - already failed; just let go
+            pass
+        self.port = None
+        self.next_attempt = self.clock() + reconnect_seconds
+
+    def try_reopen(self) -> None:
+        """Open a closed line again, at most every `reconnect_seconds`."""
+        if self.reopen is None or self.clock() < self.next_attempt:
+            return
+        self.next_attempt = self.clock() + reconnect_seconds
+        try:
+            self.port = self.reopen()
+        except Exception as error:  # noqa: BLE001 - retried next time
+            self.record("link_retry", f"{self.name}: {error}")
+            return
+        self.splitter = jp4.FrameSplitter()
+        self.last_rx_time = self.clock()
+        self.record("link_open", self.name)
 
     def poll(self) -> list[bytes]:
         """Return every complete frame received since the last poll."""
-        waiting = self.port.in_waiting
-        if not waiting:
+        if self.port is None:
+            self.try_reopen()
             return []
-        return self.splitter.feed(self.port.read(waiting))
+        if (
+            self.reopen is not None
+            and self.clock() - self.last_rx_time > stale_link_seconds
+        ):
+            self.drop(TimeoutError("silent; reopening"))
+            return []
+        try:
+            waiting = self.port.in_waiting
+            if not waiting:
+                return []
+            data = self.port.read(waiting)
+        except (OSError, ValueError, Exception) as error:  # noqa: BLE001
+            self.drop(error)
+            return []
+        if data:
+            self.last_rx_time = self.clock()
+        return self.splitter.feed(data)
 
     def send(self, frame: bytes) -> None:
-        """Write one complete frame (with STX and ETX)."""
-        self.port.write(frame)
+        """Write one complete frame (with STX and ETX), if the line is up."""
+        if self.port is None:
+            return
+        try:
+            self.port.write(frame)
+        except Exception as error:  # noqa: BLE001 - see the class docstring
+            self.drop(error)
 
 
 @dataclass
@@ -106,6 +200,9 @@ class Bridge:
         clock: Monotonic clock in seconds; injectable for tests.
         sleep: Sleep function; injectable for tests.
         log: Optional ``csv.writer`` for every frame and event.
+        reopen_keypad: Optional function that reopens the keypad line.
+        reopen_mainboard: Optional function that reopens the mainboard
+            line.
     """
 
     def __init__(
@@ -115,12 +212,18 @@ class Bridge:
         clock=time.monotonic,
         sleep=time.sleep,
         log=None,
+        reopen_keypad=None,
+        reopen_mainboard=None,
     ) -> None:
-        self.keypad = Link(keypad_port, "keypad")
-        self.mainboard = Link(mainboard_port, "mainboard")
         self.clock = clock
         self.sleep = sleep
         self.log = log
+        self.keypad = Link(
+            keypad_port, "keypad", reopen_keypad, clock, self.record
+        )
+        self.mainboard = Link(
+            mainboard_port, "mainboard", reopen_mainboard, clock, self.record
+        )
         self.last_command = None
         self.last_command_time = None
         self.last_status = None
@@ -363,20 +466,37 @@ class Bridge:
 
 
 class PortBusyError(RuntimeError):
-    """A JP4 cable is already open in another program."""
+    """A JP4 line is already open in another program."""
+
+
+def tcp_url(host: str, port: int) -> str:
+    """Return the pyserial URL of one WIZ752SR channel."""
+    return f"socket://{host}:{port}"
+
+
+def coater_urls(host: str) -> tuple[str, str]:
+    """Return the (keypad, mainboard) URLs of the WIZ752SR at ``host``."""
+    return tcp_url(host, keypad_tcp_port), tcp_url(host, mainboard_tcp_port)
 
 
 def open_port(path: str):
-    """Open one JP4 cable: 19200 8N1, non-blocking, modem lines low.
+    """Open one JP4 line: 19200 8N1, non-blocking.
 
-    The port is locked, so the bridge and the web server (or two copies
-    of either) cannot both send frames to the mainboard.
+    ``path`` is either ``socket://HOST:PORT`` (a WIZ752SR channel, whose
+    baud rate is set on the board) or a local serial device.
+
+    A local port is locked and a WIZ752SR channel takes one client at a
+    time, so the bridge and the web server (or two copies of either)
+    cannot both send frames to the mainboard.
 
     Raises:
-        PortBusyError: If another program holds the port.
+        PortBusyError: If another program holds the line.
+        serial.SerialException: If the line cannot be opened at all.
     """
     import serial
 
+    if "://" in path:
+        return open_tcp(path)
     port = serial.Serial()
     port.port = path
     port.baudrate = jp4.baud_rate
@@ -396,6 +516,84 @@ def open_port(path: str):
     return port
 
 
+def open_tcp(url: str):
+    """Open a WIZ752SR channel through pyserial's ``socket://`` handler.
+
+    Nagle's algorithm is switched off so each 16-byte frame leaves at
+    once instead of waiting for the previous one to be acknowledged.
+
+    Raises:
+        PortBusyError: If the board refuses the connection, which it
+            does while another client holds the channel.
+        serial.SerialException: If the board cannot be reached.
+    """
+    import serial
+
+    port = serial.serial_for_url(url, do_not_open=True)
+    port.timeout = 0
+    try:
+        port.open()
+    except serial.SerialException as error:
+        text = str(error).lower()
+        if "refused" in text or "10061" in text:
+            raise PortBusyError(
+                f"{url} refused the connection; is the bridge, the server "
+                "or the WIZnet tool's Terminal already connected?"
+            ) from error
+        raise
+    sock = getattr(port, "_socket", None)
+    if sock is not None:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    return port
+
+
+def connect(
+    keypad_path: str,
+    mainboard_path: str,
+    log=None,
+    lazy: bool = False,
+    **kwargs,
+):
+    """Open both lines and build a `Bridge` that reopens them if lost.
+
+    Args:
+        keypad_path: URL or device of the keypad line.
+        mainboard_path: URL or device of the mainboard line.
+        log: Optional ``csv.writer`` for every frame and event.
+        lazy: Start with both lines closed and let the bridge open them
+            in the background, so an unreachable coater does not stop
+            a server that runs several.
+
+    Raises:
+        PortBusyError: If another program holds either line (only when
+            not ``lazy``).
+    """
+    if lazy:
+        return Bridge(
+            None,
+            None,
+            log=log,
+            reopen_keypad=lambda: open_port(keypad_path),
+            reopen_mainboard=lambda: open_port(mainboard_path),
+            **kwargs,
+        )
+    keypad = open_port(keypad_path)
+    try:
+        mainboard = open_port(mainboard_path)
+    except Exception:
+        keypad.close()
+        raise
+    return Bridge(
+        keypad,
+        mainboard,
+        log=log,
+        reopen_keypad=lambda: open_port(keypad_path),
+        reopen_mainboard=lambda: open_port(mainboard_path),
+        **kwargs,
+    )
+
+
 def identify(paths: list[str], seconds: float = 2.0) -> dict[str, str]:
     """Report which cable hears the keypad and which the mainboard.
 
@@ -403,13 +601,17 @@ def identify(paths: list[str], seconds: float = 2.0) -> dict[str, str]:
     frames is on the keypad side.
 
     Args:
-        paths: Serial device paths to check.
+        paths: Serial device paths or ``socket://`` URLs to check.
         seconds: Listening time per port.
 
     Returns:
-        Map from path to ``"keypad"``, ``"mainboard"``, ``"silent"``, or
-        ``"busy"`` if another program holds the port.
+        Map from path to ``"keypad"``, ``"mainboard"``, ``"silent"``,
+        ``"garbled"`` (bytes but no valid frame: check the baud rate),
+        ``"busy"`` if another program holds the port, or
+        ``"unreachable"``.
     """
+    import serial
+
     roles = {}
     for path in paths:
         try:
@@ -417,15 +619,23 @@ def identify(paths: list[str], seconds: float = 2.0) -> dict[str, str]:
         except PortBusyError:
             roles[path] = "busy"
             continue
+        except serial.SerialException:
+            roles[path] = "unreachable"
+            continue
         splitter = jp4.FrameSplitter()
         frames = []
+        received = 0
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            frames += splitter.feed(port.read(port.in_waiting or 1))
+            data = port.read(port.in_waiting or 1)
+            received += len(data)
+            frames += splitter.feed(data)
+            if not data:
+                time.sleep(poll_seconds)
         port.close()
         keypad_frames = sum(1 for f in frames if f.startswith(b"C"))
         if not frames:
-            roles[path] = "silent"
+            roles[path] = "garbled" if received else "silent"
         elif keypad_frames > len(frames) // 2:
             roles[path] = "keypad"
         else:
@@ -436,8 +646,13 @@ def identify(paths: list[str], seconds: float = 2.0) -> dict[str, str]:
 def main() -> None:
     """Command-line entry point; see ``--help``."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--keypad-port")
-    parser.add_argument("--mainboard-port")
+    parser.add_argument(
+        "--host",
+        help="WIZ752SR address; sets both ports (keypad on 5001, "
+        "mainboard on 5000)",
+    )
+    parser.add_argument("--keypad-port", help="socket://HOST:PORT or device")
+    parser.add_argument("--mainboard-port", help="socket://HOST:PORT or device")
     parser.add_argument("--log", help="CSV file for every frame and event")
     sub = parser.add_subparsers(dest="mode", required=True)
     sub.add_parser("identify", help="find which port faces which board")
@@ -469,16 +684,23 @@ def main() -> None:
         help="confirm that the operator is at the machine",
     )
     args = parser.parse_args()
+    if args.host:
+        keypad_url, mainboard_url = coater_urls(args.host)
+        args.keypad_port = args.keypad_port or keypad_url
+        args.mainboard_port = args.mainboard_port or mainboard_url
 
     if args.mode == "identify":
-        import glob
+        if args.keypad_port or args.mainboard_port:
+            paths = [p for p in (args.mainboard_port, args.keypad_port) if p]
+        else:
+            import glob
 
-        paths = sorted(glob.glob("/dev/serial/by-id/*"))
+            paths = sorted(glob.glob("/dev/serial/by-id/*"))
         for path, role in identify(paths).items():
-            print(f"{role:9s} {path}")
+            print(f"{role:11s} {path}")
         return
     if not (args.keypad_port and args.mainboard_port):
-        parser.error("--keypad-port and --mainboard-port are required")
+        parser.error("give --host, or --keypad-port and --mainboard-port")
     if args.mode == "run" and not args.yes:
         parser.error("run needs --yes: the operator must be at the machine")
     if args.mode == "run":
@@ -495,10 +717,9 @@ def main() -> None:
             [f"{time.monotonic():.3f}", "wall_clock", datetime.datetime.now()]
         )
     try:
-        ports = open_port(args.keypad_port), open_port(args.mainboard_port)
+        bridge = connect(args.keypad_port, args.mainboard_port, log=log)
     except PortBusyError as error:
         parser.exit(1, f"error: {error}\n")
-    bridge = Bridge(*ports, log=log)
     try:
         if args.mode == "listen":
             bridge.spin(args.seconds, bridge.listen_once)

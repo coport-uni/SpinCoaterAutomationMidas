@@ -203,14 +203,60 @@
     width: 100%;
   }
   .note { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+
+  /* One tab per coater, with its state at a glance. */
+  .coater-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: stretch;
+    margin-bottom: 14px;
+  }
+  .coater-tab {
+    font: inherit;
+    color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 12px;
+    cursor: pointer;
+    text-align: left;
+    min-width: 180px;
+  }
+  .coater-tab[aria-selected="true"] {
+    border-color: var(--key);
+    box-shadow: inset 0 0 0 1px var(--key);
+  }
+  .coater-tab .name { font-weight: 700; }
+  .coater-tab .meta { color: var(--muted); font-size: 13px; }
+  .coater-tab .meta.busy { color: var(--bad); font-weight: 700; }
+  #stop-all {
+    margin-left: auto;
+    font: 700 14px/1 system-ui, sans-serif;
+    color: #fff;
+    background: #b3261e;  /* the same red in light and dark mode */
+    border: 0;
+    border-radius: 10px;
+    padding: 0 18px;
+    min-height: 44px;
+    cursor: pointer;
+  }
 </style>
 </head>
 <body>
 <main>
+  <div class="coater-bar">
+    <div id="coater-tabs" role="tablist" aria-label="Coaters"
+         style="display: contents"></div>
+    <button id="stop-all" type="button"
+            title="Cancel every countdown and stop every run">STOP ALL</button>
+  </div>
+
   <div class="machine">
     <div class="face">
       <div class="face-top">
-        <span class="model">SPIN-1200D</span>
+        <span class="model">SPIN-1200D &middot;
+          <span id="coater-name">-</span></span>
         <span class="title">SPIN PROCESS CONTROLLER</span>
       </div>
       <div class="face-body">
@@ -310,6 +356,12 @@
   let last_status = null;
   let last_error = "";
   let last_error_time = 0;
+  // The coater shown on the panel; ?coater=<id> in the URL picks one.
+  let coater_id = new URLSearchParams(location.search).get("coater");
+  // Each coater keeps its own web recipe while another one is shown.
+  const recipes = {};
+  const api = (path) => "/api/coaters/" + encodeURIComponent(coater_id)
+    + path;
 
   function pad(value, width) {
     return String(value).padStart(width, "0");
@@ -433,10 +485,70 @@
     show_message(s);
   }
 
+  function render_tabs(coaters) {
+    const box = field("coater-tabs");
+    if (box.children.length !== coaters.length) {
+      box.textContent = "";
+      coaters.forEach((c) => {
+        const tab = document.createElement("button");
+        tab.type = "button";
+        tab.className = "coater-tab";
+        tab.setAttribute("role", "tab");
+        const name = document.createElement("div");
+        name.className = "name";
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        tab.append(name, meta);
+        tab.addEventListener("click", () => select_coater(c.id));
+        box.append(tab);
+      });
+    }
+    coaters.forEach((c, index) => {
+      const tab = box.children[index];
+      const links = c.links.keypad && c.links.mainboard;
+      let word = c.state === "forwarding" ? "standby" : c.state;
+      if (!links) word = "no link";
+      const act = c.act_rpm == null ? "-" : c.act_rpm;
+      tab.setAttribute("aria-selected", String(c.id === coater_id));
+      tab.querySelector(".name").textContent = c.name;
+      const meta = tab.querySelector(".meta");
+      meta.textContent = [c.address, word, act + " rpm"]
+        .filter(Boolean).join(" \u00b7 ");
+      meta.classList.toggle("busy", !links || c.state !== "forwarding");
+    });
+  }
+
+  function select_coater(id) {
+    if (id === coater_id) return;
+    if (coater_id) {
+      recipes[coater_id] = ["rpm", "accel", "hold"].map(
+        (name) => field(name).value);
+    }
+    coater_id = id;
+    const saved = recipes[id];
+    if (saved) {
+      ["rpm", "accel", "hold"].forEach((name, i) => {
+        field(name).value = saved[i];
+      });
+    }
+    editing = false;
+    last_error = "";
+    history.replaceState(null, "", "?coater=" + encodeURIComponent(id));
+    refresh();
+  }
+
   async function refresh() {
     try {
-      const response = await fetch("/api/status");
-      render(await response.json());
+      const response = await fetch("/api/coaters");
+      const coaters = await response.json();
+      if (!coaters.some((c) => c.id === coater_id)) {
+        coater_id = coaters[0].id;
+      }
+      render_tabs(coaters);
+      const shown = coaters.find((c) => c.id === coater_id);
+      field("coater-name").textContent = shown.name;
+      document.title = shown.name + " - Spin Process Controller";
+      render(shown);
     } catch (error) {
       field("lcd").textContent = "No connection to\nthe server.";
     }
@@ -467,9 +579,9 @@
 
   function start_or_stop() {
     if (field("start").dataset.action === "stop") {
-      post("/api/stop");
+      post(api("/stop"));
     } else {
-      post("/api/run", {
+      post(api("/run"), {
         rpm: Number(field("rpm").value),
         accel: Number(field("accel").value),
         hold: Number(field("hold").value),
@@ -492,6 +604,7 @@
   }
 
   field("start").addEventListener("click", start_or_stop);
+  field("stop-all").addEventListener("click", () => post("/api/stop"));
   field("key-edit").addEventListener("click", () => {
     editing = !editing;
     edit_index = 0;
@@ -523,7 +636,7 @@
   field("key-down").addEventListener("click", () => editing && step_digit(-1));
   field("key-vacuum").addEventListener("click", () => {
     if (!last_status) return;
-    post("/api/vacuum", { on: !last_status.vacuum_on });
+    post(api("/vacuum"), { on: !last_status.vacuum_on });
   });
   field("key-rcp").addEventListener("click", () => refuse(
     "RCP SEL: the web page has one recipe (W), set below or with EDIT."));

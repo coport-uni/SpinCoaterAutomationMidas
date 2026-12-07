@@ -1,0 +1,4 @@
+﻿before: links {'keypad': True, 'mainboard': True}, vacuum_on False, reading 0, act 0
+vacuum on -> HTTP 200
+vacuum reading 167; ready_problem 'vacuum reading 167 is below 400 (is a substrate on the chuck?)'
+not started

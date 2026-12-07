@@ -32,3 +32,6 @@ Thumbs.db
 .env.local
 *.key
 *.pem
+
+# ===== Server logs =====
+logs/

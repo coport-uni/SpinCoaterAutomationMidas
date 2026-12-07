@@ -1,0 +1,31 @@
+﻿python.exe : Traceback (most recent call last):
+At line:19 char:1
++ & $py claude_test/wiz752sr/run_check.py --server http://127.0.0.1:800 ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "C:\Users\USER_55_DeepLearning\Desktop\workspace\container\WIZ752SR\SpinCoaterAutomationMidas\claude_test\wiz752
+sr\run_check.py", line 175, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "C:\Users\USER_55_DeepLearning\Desktop\workspace\container\WIZ752SR\SpinCoaterAutomationMidas\claude_test\wiz752
+sr\run_check.py", line 91, in main
+    _, status = call(args.server, root + "/status")
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\USER_55_DeepLearning\Desktop\workspace\container\WIZ752SR\SpinCoaterAutomationMidas\claude_test\wiz752
+sr\run_check.py", line 43, in call
+    return error.code, json.load(error)
+                       ^^^^^^^^^^^^^^^^
+  File "C:\Users\USER_55_DeepLearning\anaconda3\Lib\json\__init__.py", line 293, in load
+    return loads(fp.read(),
+           ^^^^^^^^^^^^^^^^
+  File "C:\Users\USER_55_DeepLearning\anaconda3\Lib\json\__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\USER_55_DeepLearning\anaconda3\Lib\json\decoder.py", line 337, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\USER_55_DeepLearning\anaconda3\Lib\json\decoder.py", line 355, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)

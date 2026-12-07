@@ -710,3 +710,85 @@ brackets on the side of the machine. The bracket is
     speed, 5.8 MB (8 fps was 7.4 MB). STEP moved to
     `hardware/DB9_dual_bracket_v1.step`; the measuring and rendering
     scripts are in `claude_test/cad/` (cadquery-ocp in a scratch venv).
+
+## WIZ752SR: several coaters over Ethernet, README Quickstart first
+
+### Background
+User request (2026-12-07): add TCP-to-RS232 (WIZnet WIZ752SR-125) so
+one PC controls several coaters. Coater 1 is 192.168.1.111, coater 2 is
+192.168.1.112. On each board channel 0 (port 5000) is the mainboard
+side and channel 1 (port 5001) is the keypad side. Go through stage 2
+(one server, several coaters) and check each stage on the machine.
+Second request: put a Quickstart at the very top of the README, written
+for the WIZnet setup.
+Issue: https://github.com/coport-uni/SpinCoaterAutomationMidas/issues/18
+
+Read-only probe before work (3 s per port, nothing sent): both boards
+answer ping; only port 5001 receives bytes, all 0x00/0xE0, which is
+19200 traffic read at 115200. So channel 1 is the keypad side (it
+transmits on its own), and both boards still need 19200 baud.
+
+### Tasks
+- [x] User sets both channels of both boards to 19200 8-N-1, flow none,
+      and Static IP .111 / .112 (WIZnet S2E Configuration Tool)
+  - 19200 on both channels confirmed by `identify`. The boards are still
+    on DHCP and came back as .115 (MAC ...50:C1, coater 1) and .114
+    (...50:C2, coater 2); bench checks used those until Static is set.
+- [x] Branch `feature/wiz752sr`
+- [x] Stage 1 code: `open_port` accepts `socket://host:port`
+      (`serial.serial_for_url`); refused connection -> `PortBusyError`;
+      `identify --host`
+- [x] Stage 1 code: a dropped TCP link counts as a quiet link (abort a
+      run, reconnect while forwarding, shown in `links`)
+- [x] Stage 1 tests and ruff (47 passed)
+- [x] Stage 1 bench, coater 1 then 2: identify, listen 30 s (0 bad
+      frames), forward (keypad works), one server per coater on
+      8001/8002; low-rpm run and LAN-pull abort only with the operator
+      at the machine
+- [x] Stage 2 code: `coaters.toml`, one `Controller` per coater,
+      `/api/coaters` and `/api/coaters/{id}/status|run|stop|vacuum`,
+      per-coater log, page with a coater selector
+- [x] Stage 2 tests and ruff
+- [x] Stage 2 bench: both coaters forwarding from one server; a run on
+      one coater while the other keeps forwarding (operator present)
+- [x] Move the example to `claude_test/wiz752sr/` (vendor .exe stays
+      out of git); update `claude_test/README.md`
+- [x] README: Quickstart for the WIZnet setup as the first section
+      (settings, wiring, `coaters.toml`, start the server); Setup D in
+      Bench setup; the USB cable path kept as an alternative
+- [ ] Commit, PR (awaiting user approval to merge)
+
+### Changes (2026-12-07)
+- User: the WIZnet configuration tool is committed with the example in
+  `claude_test/wiz752sr/` (it was going to stay out of git), and the
+  README keeps only the Ethernet setup (the USB cable content goes).
+- [x] Example, tool and screenshot moved to `claude_test/wiz752sr/`
+      (`external/WIZ752SR/` is left empty, not deleted)
+
+### Bench notes
+- Stage 1, both coaters: identify -> keypad on 5001, mainboard silent on
+  5000 until fed; listen 10 s and forward 30 s with 0 bad frames
+  (coater 1: 218/217 frames, coater 2: 207/207); one server per coater
+  on 8001/8002, both links up; a second client is refused ("busy").
+- Forwarding runs at about 7 frames/s against about 13-19 over USB: each
+  leg takes 60-75 ms (ping 5 ms, 16 bytes take 8 ms on the wire), so the
+  WIZ752SR adds most of the delay. Well inside the 0.5 s silence limit.
+- The server's CSV log was empty after `Stop-Process`: rows sit in the
+  file buffer until a clean exit.
+- Stage 1 runs (user request: vacuum on, one step, 1234 rpm, ACL 5 s,
+  5 s, read the values): coater 1 completed (Act 1220-1237 rpm in the
+  hold, vacuum 640-642). Coater 2: first refused on an empty chuck
+  (167), then a countdown cancelled by 1-8 rpm while the substrate was
+  placed, then completed (1231-1232 rpm, vacuum 624-655).
+- Stage 2: one server for both coaters, both runs started together;
+  both completed (peaks 1234 and 1233 rpm), 0 bad frames. The first
+  try failed to start: config written with a BOM (now accepted) and
+  port 8000 held by Windows (default now 8080).
+- The page: one tab per coater (address, state, rpm), STOP ALL,
+  per-coater recipe; checked with a headless Edge screenshot.
+- Not tried on the machine yet: LAN cable pulled during a run (the
+  path is covered by tests); Static IP on the boards (.111/.112) still
+  to set.
+- `wiz752sr_crosswire_test.py` was run through `ruff format` only (the
+  syntax tree is unchanged).
+- Tests: 59 passed; ruff check and format clean.

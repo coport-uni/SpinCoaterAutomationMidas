@@ -1,0 +1,8 @@
+monotonic,event,detail
+1222602.562,wall_clock,2026-12-07 12:14:34.390300
+1222604.375,keypad_rx,C2100000000056
+1222606.468,keypad_rx,C2100000000056
+1222607.640,link_lost,mainboard: silent; reopening
+1222608.562,keypad_rx,C2100000000056
+1222608.953,link_open,mainboard
+1222610.671,keypad_rx,C2100000000056

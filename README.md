@@ -1,74 +1,151 @@
 # SpinCoaterAutomationMidas
 
+Driving **Midas SPIN-1200D** spin coaters from one PC over Ethernet.
+Each coater's front-panel keypad talks to its mainboard over a
+four-wire RS-232 link. A WIZ752SR serial-to-Ethernet board cuts into
+that link, and the PC sits in the middle: it passes the frames through
+so the keypad keeps working, and it can run a step itself, from a web
+page that controls every coater on the network.
+
+## Quickstart
+
+What you need for each coater: a **WIZ752SR-125** board (two RS-232
+channels), two DB9 screw-terminal adapters on the cut JP4 wires (see
+[Wiring](#wiring)), and a LAN cable to the same network as the PC.
+
+**1. Wire the board.** Channel 0 goes to the DB9 on the mainboard side,
+channel 1 to the DB9 on the keypad side.
+
+| WIZ752SR | TCP port | DB9 | Faces |
+|---|---|---|---|
+| Channel #0 (RS-232C-1) | 5000 | mainboard | mainboard |
+| Channel #1 (RS-232C-2) | 5001 | keypad | keypad |
+
+**2. Set up the board** with the WIZnet S2E Configuration Tool
+([claude_test/wiz752sr/wizconfig_s2e_tool_1.6.3_signed.exe](claude_test/wiz752sr/wizconfig_s2e_tool_1.6.3_signed.exe),
+Windows): Device Search, pick the board, change these, Apply Settings.
+Close the tool's Terminal afterwards: a channel takes one client at a
+time.
+
+| Setting | Value | Why |
+|---|---|---|
+| Network | **Static**, one address per coater (e.g. 192.168.1.111, .112) | `coaters.toml` names each coater by address; DHCP can hand out a new one after a reboot |
+| Operation mode (both channels) | TCP server | the PC connects to the board |
+| Local port | 5000 (channel 0), 5001 (channel 1) | the ports the software expects |
+| Baud rate (both channels) | **19200**, 8 data bits, parity NONE, 1 stop bit | the JP4 link's own speed; the factory 115200 garbles every frame |
+| Flow control | NONE | JP4 has no handshake lines |
+| Inactivity timer | 0 | otherwise the board drops an idle connection |
+| TCP keep-alive | Enable (default) | lets the board notice a lost PC |
+
+**3. Install** (Python 3.12 or newer):
+
+```sh
+git clone https://github.com/coport-uni/SpinCoaterAutomationMidas.git
+cd SpinCoaterAutomationMidas
+python -m venv .venv
+.venv/Scripts/activate        # Windows; on Linux: . .venv/bin/activate
+pip install -e ".[test]"
+python -m pytest              # needs no hardware
+```
+
+**4. List your coaters** in [coaters.toml](coaters.toml), one
+`[[coater]]` table each:
+
+```toml
+[[coater]]
+id = "coater1"            # used in URLs
+name = "Coater 1"         # shown on the page
+host = "192.168.1.111"    # the WIZ752SR's address
+```
+
+**5. Check each board.** `identify` only listens. The keypad channel
+must show `keypad`; the mainboard channel stays `silent` until frames
+are forwarded to it, because the mainboard only answers the keypad.
+`garbled` means bytes arrive but no frame: the baud rate is wrong.
+
+```console
+$ python -m spincoater_midas.bridge --host 192.168.1.111 identify
+silent      socket://192.168.1.111:5000
+keypad      socket://192.168.1.111:5001
+```
+
+**6. Start the server** and open `http://127.0.0.1:8080/`:
+
+```sh
+python -m spincoater_midas.server --config coaters.toml --log-dir logs
+```
+
+Pick a coater with the tabs at the top. Put a substrate on its chuck,
+switch VACUUM on (on the page or the machine), set the speed, ACL and
+step time, and press START/STOP. STOP ALL stops every coater.
+
+> **Keep the server running while anyone uses the machines.** The
+> keypad no longer reaches the mainboard by itself: with no server,
+> the front panel is dead. If the server stops, each mainboard stops its
+> spindle on its own and keeps the vacuum on.
+
 <p align="center">
   <a href="docs/media/videos/20261118_1735_web_control_demo.mp4">
     <img src="docs/media/videos/20261118_1735_web_control_demo.gif" width="480"
          alt="The coater spinning at 2200 rpm while the laptop shows the web control page, with the orange DB9 brackets on the side of the machine">
   </a>
   <br>
-  <sub>The recipe set with the web page's keys (2200 rpm, ACL 2.0 s,
+  <sub>A recipe set with the web page's keys (2200 rpm, ACL 2.0 s,
   5.0 s), vacuum on, and the step run to the end: Act reaches 2198 rpm
-  (3x speed). Click for the full 47 s video.</sub>
+  (3x speed; recorded on 2026-11-18, before the Ethernet boards).
+  Click for the full 47 s video.</sub>
 </p>
-
-Driving a **Midas SPIN-1200D** spin coater from a PC. The machine's
-front-panel keypad talks to its mainboard over a four-wire serial link;
-this project has decoded what both sides say and puts a PC in the
-middle, so the coater runs from a terminal or a web page while the
-keypad keeps working.
 
 <p align="center">
   <img src="docs/front_panel_buttons.jpg" width="720"
        alt="SPIN-1200D front panel with the keypad board removed and lying beside it">
 </p>
 
-This README is written for someone who has never used this coater.
-It walks through the machine, what was measured, and how the pieces
-fit together. Every number below comes from a recording on the bench
-(2026-11-17); the raw evidence is linked in each section.
+The rest of this README is written for someone who has never used this
+coater. It walks through the machine, what was measured, and how the
+pieces fit together. Every number comes from a recording on the bench;
+the raw evidence is linked in each section.
 
 ## Contents
 
-1. [Software](#software)
-2. [Status](#status)
-3. [The machine in one picture](#the-machine-in-one-picture)
-4. [Using the coater by hand](#using-the-coater-by-hand)
-5. [Inside the keypad](#inside-the-keypad)
-6. [The JP4 link](#the-jp4-link)
-7. [What happens during a run](#what-happens-during-a-run)
-8. [Bench setup](#bench-setup)
-9. [Web control](#web-control)
-10. [Example terminal session](#example-terminal-session)
-11. [Safety rules](#safety-rules)
-12. [Open questions](#open-questions)
-13. [Glossary](#glossary)
-14. [Where to find things](#where-to-find-things)
+1. [Quickstart](#quickstart)
+2. [Software](#software)
+3. [Status](#status)
+4. [The machine in one picture](#the-machine-in-one-picture)
+5. [Using the coater by hand](#using-the-coater-by-hand)
+6. [Inside the keypad](#inside-the-keypad)
+7. [The JP4 link](#the-jp4-link)
+8. [What happens during a run](#what-happens-during-a-run)
+9. [Bench setup](#bench-setup)
+10. [Web control](#web-control)
+11. [Example session](#example-session)
+12. [Safety rules](#safety-rules)
+13. [Open questions](#open-questions)
+14. [Glossary](#glossary)
+15. [Where to find things](#where-to-find-things)
 
 ## Software
 
-The PC sits between the keypad and the mainboard ("wiring B", see
-[Bench setup](#bench-setup)). The
-[Example terminal session](#example-terminal-session) shows the start
-order step by step.
-
 ```
 spincoater_midas/jp4_protocol.py   frame parser and builder (both directions)
-spincoater_midas/bridge.py         wiring B: listen, forward, run one step
+spincoater_midas/bridge.py         PC in the middle: identify, listen, forward, run one step
 spincoater_midas/profile.py        speed ramp for one step, as the keypad makes it
-spincoater_midas/server.py         web page + REST API on top of the bridge
-spincoater_midas/web/index.html    the page: a copy of the machine's front panel
+spincoater_midas/server.py         web page + REST API, one bridge per coater
+spincoater_midas/web/index.html    the page: a copy of the machine's front panel, one tab per coater
+coaters.toml                       the coaters the server drives
 tests/                             pytest suite; fixtures are recorded frames
-claude_test/rs232_probe/           capture tools and every recording session
+claude_test/wiz752sr/              WIZ752SR tool, loopback test, run check, bench sessions
 claude_test/readme_figures/        script that draws the figures in this README
-claude_test/web_gui/               browser scripts that operated the web page on the bench
 docs/                              protocol notes, measurements, photos, media
 ```
 
-Run the tests:
-
-```sh
-python3 -m pytest
-```
+Each JP4 line is opened as a pyserial URL, `socket://HOST:PORT`, so the
+bridge reads and writes the WIZ752SR channels as if they were serial
+ports. A line that drops (board power cycled, LAN cable pulled) counts
+as a silent side: a run stops, and the line is reopened every second
+until the board answers again. A line that stays silent for 5 s is
+reopened too, in case the board dropped the connection without the PC
+noticing.
 
 Decode frames in Python:
 
@@ -86,36 +163,35 @@ jp4.build_keypad_frame(jp4.KeypadCommand(speed_rpm=1234, vacuum=True, run=True))
 ```
 
 A frame from the keypad also parses as a mainboard frame (both are
-twelve hex-looking characters), so always parse by the wire it came
+twelve hex-looking characters), so always parse by the line it came
 from.
 
-Record a session (listen-only; frames, changes, webcam video with a
-clock overlay):
+### The bridge from the terminal
+
+The bridge works on one coater at a time. Stop the server first: each
+WIZ752SR channel accepts one client.
 
 ```sh
-python3 claude_test/rs232_probe/capture_session.py --seconds 300 --label my_test
+B="python -m spincoater_midas.bridge --host 192.168.1.111"
+$B identify                                  # which channel hears what
+$B --log listen.csv listen --seconds 30      # writes nothing
+$B --log forward.csv forward --seconds 600   # panel works as before
+$B --log run.csv run --rpm 1234 --accel 5 --hold 5 --yes   # operator present
 ```
 
-### Wiring B bridge
-
-```sh
-B="python3 -m spincoater_midas.bridge"
-$B identify                                   # which cable faces which board
-K=/dev/serial/by-id/...   M=/dev/serial/by-id/...
-$B --keypad-port $K --mainboard-port $M listen --seconds 30    # writes nothing
-$B --keypad-port $K --mainboard-port $M forward --seconds 600  # panel works as before
-$B --keypad-port $K --mainboard-port $M --log run.csv \
-   run --rpm 2100 --accel 5 --hold 10 --yes                    # operator present
-```
+`--host` stands for `--keypad-port socket://HOST:5001
+--mainboard-port socket://HOST:5000`; give those two instead for other
+ports.
 
 `run` keeps forwarding until the vacuum is on (switched at the
 keypad), the spindle is still and the vacuum reading is at least 400
-(a substrate is held),
-counts down 3 s, then drives the step. It stops the spindle (speed 0,
-run off, vacuum kept on) when the step ends or as soon as:
+(a substrate is held), counts down 3 s, then drives the step. It stops
+the spindle (speed 0, run off, vacuum kept on) when the step ends or as
+soon as:
 
 - a key changes the keypad frame (START/STOP and VACUUM do),
-- the keypad or the mainboard sends nothing for 0.5 s,
+- the keypad or the mainboard sends nothing for 0.5 s, which includes a
+  dropped network connection,
 - the vacuum reading falls below `--min-vacuum` (default 400),
 - the operator presses Ctrl+C.
 
@@ -128,23 +204,32 @@ Mainboard frames keep reaching the keypad during a run, but the keypad
 does not know the PC is running, so its LCD stays on STANDBY with
 `Act 0rpm`; only the vacuum value follows. Watch the speed on the PC.
 
-Bench results on 2026-11-17 (logs in
-`claude_test/rs232_probe/sessions/`):
+### Bench results over Ethernet
 
-| Test | Result |
-|---|---|
-| `forward`, 30 s, STANDBY | 394 frames each way, 0 bad; LCD normal |
-| `forward`, keypad runs 1234 rpm, ACL 5 s, 5 s | Ramp 4.91 s, hold 1230-1234 rpm, stop 0.41 s; same as without the PC |
-| `run --rpm 2100 --accel 5 --hold 10` | Command at 2100 rpm after 4.94 s; measured 2098 rpm mean (2097-2099) for 9.96 s; 0 rpm 0.49 s after the step; vacuum 640-645; 0 bad frames |
-| Abort: START/STOP pressed at 500 rpm | Stop frame in the same poll; 493 to 31 rpm in 0.25 s; spindle held at 0 rpm while the keypad's own recipe ran |
-| Abort: keypad-side DB9 pulled at 500 rpm | Detected 0.50 s after the last frame; 0 rpm 0.30 s later |
-| Abort: vacuum below the limit (`--min-vacuum 643`) | Stopped in the same poll as a 642 reading (194 rpm) |
-| Abort: mainboard-side DB9 pulled at 300 rpm | Detected after 0.5 s; the mainboard stopped the spindle by itself, vacuum held |
-| PC down: bridge killed at 300 rpm | Mainboard stopped the spindle by itself, vacuum held |
+2026-12-07, two coaters, logs in
+[claude_test/wiz752sr/sessions/](claude_test/wiz752sr/sessions/). The
+boards were still on DHCP that day and answered at .115 (coater 1) and
+.114 (coater 2).
 
-With the PC forwarding, the keypad polls about 14 times a second
-instead of 19, because each reply takes about 42 ms through the PC.
-The keypad's own ramp is timed by the clock, so recipes still run to
+| Test | Coater 1 | Coater 2 |
+|---|---|---|
+| `identify` | keypad on 5001, mainboard 5000 silent | same |
+| `listen` 10 s, `forward` 30 s | 218 keypad / 217 mainboard frames, 0 bad | 207 / 207, 0 bad |
+| One server per coater (`--coater-host`, ports 8001 and 8002) | both links up | both links up |
+| Second client on a board in use | refused, reported as busy | |
+| Web run, 1234 rpm, ACL 5 s, 5 s, one server per coater | completed; Act 185, 420, 720, 953, 1192 during ACL, then 1220-1237 rpm; vacuum 640-642 | completed; Act 1231-1232 rpm in the hold; vacuum 624-655 |
+| Both coaters started together from one server (`--config`) | completed, peak 1234 rpm | completed, peak 1233 rpm |
+
+The countdown on coater 2 was cancelled once with "spindle is still
+turning": the mainboard reported 1-8 rpm while the substrate was being
+placed by hand. Nothing was sent to the motor; the next try ran.
+
+Forwarding runs at about 7 frames a second each way, against 14 with
+the PC on a local serial port: each leg through the WIZ752SR takes
+60-75 ms, of which the network is about 5 ms and the 16 bytes on the
+wire 8 ms. That is well inside the 0.5 s silence limit, and the
+keypad's own ramp is timed by its clock, so recipes still run to time.
+During a PC run the PC sends a frame every 52 ms whatever the reply
 time.
 
 ## Status
@@ -153,22 +238,23 @@ time.
 flowchart LR
     S1["<b>1 · Explore</b><br/>chips, JP4 pinout, voltages<br/><i>done</i>"]
     S2["<b>2 · Listen</b><br/>decode both directions<br/><i>done</i>"]
-    S3["<b>3 · Parser</b><br/>Python module + tests<br/><i>done, 15 tests pass</i>"]
-    S4["<b>4 · PC in the middle</b><br/>wiring B, forward + override<br/><i>done, bench-verified</i>"]
+    S3["<b>3 · Parser</b><br/>Python module + tests<br/><i>done</i>"]
+    S4["<b>4 · PC in the middle</b><br/>forward + override<br/><i>done, bench-verified</i>"]
     S5["<b>5 · PC control</b><br/>web page + REST API, one step<br/><i>done, bench-verified</i>"]
-    S6["<b>6 · Recipes</b><br/>multi-step recipes from the PC<br/><i>not started</i>"]
-    S1 --> S2 --> S3 --> S4 --> S5 --> S6
+    S6["<b>6 · Ethernet</b><br/>WIZ752SR, several coaters, one server<br/><i>done, bench-verified</i>"]
+    S7["<b>7 · Recipes</b><br/>multi-step recipes from the PC<br/><i>not started</i>"]
+    S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7
 
     classDef done fill:#d8eedd,stroke:#2f7d55,color:#11161d
-    classDef part fill:#fdf0d0,stroke:#a8821f,color:#11161d
     classDef todo fill:#eceff3,stroke:#9aa3b0,color:#11161d
-    class S1,S2,S3,S4,S5 done
-    class S6 todo
+    class S1,S2,S3,S4,S5,S6 done
+    class S7 todo
 ```
 
-The PC now runs the coater through wiring B: from the terminal
-(`bridge run`) or from a web page (`server`). Every number in this
-README comes from a run on the bench with the operator present.
+One PC runs two coaters over Ethernet: from the terminal
+(`bridge run`, one coater) or from one web page (`server`, every coater
+in `coaters.toml`). Every run in this README was made on the bench with
+the operator present.
 
 ## The machine in one picture
 
@@ -355,24 +441,42 @@ about 163. Both match what the LCD showed.
 
 | Item | Used as |
 |---|---|
-| KW-525 USB-RS232 cable (Prolific PL-2303) | Serial port, `/dev/ttyUSB0` |
-| Logitech C920 webcam | Records the LCD and buttons, `/dev/video0` |
-| DB9 screw-terminal adapter | Joins the cable to the JP4 wires |
-| DB9 dual bracket (3D-printed) | Holds the DB9 joints beside the front panel |
+| WIZnet WIZ752SR-125, one per coater | Two RS-232 channels on the network (TCP server, ports 5000 and 5001) |
+| LAN switch or router | Joins the boards and the PC on one subnet |
+| DB9 screw-terminal adapters, two per coater | Join the WIZ752SR channels to the cut JP4 wires |
+| DB9 dual bracket (3D-printed), one per coater | Holds the two DB9 joints beside the front panel |
 
-The webcam view used for every recording:
+### Wiring
 
-<img src="docs/media/images/webcam_view_keypad_buttons.jpg" width="560"
-     alt="Webcam view of the keypad board with the LCD and all ten buttons in frame">
+The Blue and White data wires of JP4 are cut, and each cut end goes to
+one DB9 joint. Red (+5 V) and Black (ground) stay connected straight
+through, and ground also goes to pin 5 of both joints. Only pins 2, 3
+and 5 are used; the WIZ752SR's channels are wired like a PC serial port
+(pin 2 receives, pin 3 sends).
+
+| JP4 wire | Keypad side of the cut | Mainboard side of the cut |
+|---|---|---|
+| Blue (keypad → mainboard) | to channel #1 pin 2 | from channel #0 pin 3 |
+| White (mainboard → keypad) | from channel #1 pin 3 | to channel #0 pin 2 |
+| Red, Black | straight through; Black also to pin 5 of both channels | |
+
+So channel #1 (port 5001) hears the keypad and talks to it, and channel
+#0 (port 5000) talks to the mainboard and hears it. The PC forwards
+between the two, so the panel keeps working; to take over, it sends its
+own frames to the mainboard instead.
+
+The board's loopback test
+([claude_test/wiz752sr/wiz752sr_crosswire_test.py](claude_test/wiz752sr/wiz752sr_crosswire_test.py))
+checks both channels before the board goes on a machine: wire channel
+#0 to channel #1 (pin 2 to pin 3 both ways, pin 5 to pin 5) and send
+data from one TCP port to the other.
 
 ### DB9 bracket
 
-Setup B has two DB9 joints: each KW-525 cable plugs into a
-screw-terminal adapter that holds the JP4 wires. The user designed a
-holder that keeps both joints tidy and upright against the right side
-of the case, beside the front panel. The JP4 wires come out of the
-side vents into the top of the holder, and the KW-525 cables leave
-from the bottom.
+The user designed a holder that keeps both DB9 joints tidy and upright
+against the right side of the case, beside the front panel. The JP4
+wires come out of the side vents into the top of the holder, and the
+cables to the WIZ752SR leave from the bottom.
 
 <p align="center">
   <img src="docs/media/images/db9_brackets_on_machine.jpg" width="400"
@@ -392,60 +496,37 @@ from the bottom.
 Size, slot width and volume were read from the STEP file with
 OpenCascade; the views above are rendered from the same file.
 
-### DB9 pins
-
-Only pins 2, 3 and 5 are used. Pin numbers are mirrored between the
-cable end and the adapter that plugs into it.
-
-![KW-525 male DB9 face and the mating female adapter face, with pins 2, 3 and 5 marked](docs/diagrams/db9_faces.png)
-
-### Three ways to wire it
-
-| Setup | Cables | Blue | White | Red, Black | Keypad works? | PC can command? |
-|---|---|---|---|---|---|---|
-| A. Listen | 1 or 2 | tap to pin 2 | tap to pin 2 (second cable) | GND to pin 5 | yes | no |
-| **B. PC in the middle** | 2 | cut; keypad side to #1 pin 2, mainboard side from #2 pin 3 | cut; mainboard side to #2 pin 2, keypad side from #1 pin 3 | straight through, GND to both pin 5 | yes, through the PC | yes |
-| C. PC only | 1 | from pin 3 | to pin 2 | GND to pin 5, Red unused | no (unplugged) | yes |
-
-In setup A the cable's pin 3 must stay disconnected. An RS-232 adapter
-normally holds its TXD at the idle level even with the port closed, so
-it would fight the transmitter already driving that line.
-
-**Setup B is in use and tested on the machine (2026-11-17).** The PC
-forwards
-keypad frames to the mainboard and mainboard frames back to the keypad,
-so the panel keeps working; to take over, it sends its own frames to
-the mainboard instead.
-
-![Wiring B: two KW-525 cables put the PC between keypad and mainboard](docs/diagrams/wiring_b.png)
-
 ## Web control
 
-`spincoater_midas.server` keeps the bridge running in a background
-thread and serves a page that looks like the machine's front panel.
-While nobody starts a run it only forwards, so the real keypad works as
-usual. START/STOP on the page starts a one-step run after a 3 s
-countdown, or stops it.
-
-![The web page during a 2100 rpm run: Set 2100, Act 2099](docs/media/images/web_gui_hold_2100rpm.png)
-
-Start it from the project's `.venv` (see step 1 of the example
-session below):
+`spincoater_midas.server` runs one bridge per coater, each in its own
+background thread, and serves one page for all of them. While nobody
+starts a run each bridge only forwards, so every keypad works as usual.
+A coater that cannot be reached at start does not stop the others: its
+link lights stay red and the server keeps trying.
 
 ```sh
-python3 -m spincoater_midas.server --keypad-port $K --mainboard-port $M \
-    --log server.csv
+python -m spincoater_midas.server --config coaters.toml --log-dir logs
 ```
 
-Then open `http://127.0.0.1:8000/` in a browser on the same PC; the
-automatic API page is at `/docs`. The server listens on this PC only.
-`--host 0.0.0.0` would open it to the network (and, inside Docker, the
-container's port 8000 must be published), but that has not been
-tested.
+Open `http://127.0.0.1:8080/` in a browser on the same PC; the
+automatic API page is at `/docs`. The server listens on this PC only;
+`--host 0.0.0.0` would open it to the network, which has not been
+tested. (Port 8000 was taken by Windows on the bench PC, so the default
+is 8080; change it with `--port`.) `--log-dir` writes one CSV per coater
+with every frame and event, line by line. For a single coater without a
+config file, `--coater-host 192.168.1.111` works too.
+
+![The web page with two coater tabs, Coater 2 selected, both links up](docs/media/images/web_gui_two_coaters.png)
+
+The tabs at the top show each coater's address, state and measured
+speed; a red line means a lost link or a run under way. The panel below
+is the selected coater, and each coater keeps its own web recipe.
+`?coater=coater2` in the URL opens a coater directly.
 
 | Page key | What it does |
 |---|---|
-| START/STOP | Start the web recipe (3 s countdown); during a countdown or run, stop |
+| STOP ALL | Cancels every countdown and stops every run |
+| START/STOP | Start the web recipe on this coater (3 s countdown); during a countdown or run, stop |
 | EDIT, Left/Right, PAUSE (digit sel), Up/Down, ENTER | Edit speed, step time and ACL on the LCD, as on the machine |
 | VACUUM | Switches the vacuum on or off, like the machine's VACUUM key (not during a countdown or run) |
 | RCP SEL | Only shows a note: the page has one recipe, `W` |
@@ -456,264 +537,147 @@ mainboard measures, and **Vac** is the vacuum reading.
 
 | Endpoint | Body | Result |
 |---|---|---|
-| `GET /api/status` | | State, Set/Act rpm, vacuum, keypad flags, link health, last result |
-| `POST /api/run` | `{"rpm": 2100, "accel": 5, "hold": 10}` | 202 and the status; 409 with the reason if busy, not ready or above the limit; 422 if a value is out of range |
-| `POST /api/stop` | | Cancels the countdown or stops the run |
+| `GET /api/coaters` | | Every coater: id, name, address and its status |
+| `GET /api/coaters/{id}/status` | | State, Set/Act rpm, vacuum, keypad flags, link health, last result |
+| `POST /api/coaters/{id}/run` | `{"rpm": 1234, "accel": 5, "hold": 5}` | 202 and the status; 409 with the reason if busy, not ready or above the limit; 422 if a value is out of range |
+| `POST /api/coaters/{id}/vacuum` | `{"on": true}` | Switches the vacuum; 409 during a countdown or run |
+| `POST /api/coaters/{id}/stop` | | Cancels the countdown or stops the run |
+| `POST /api/stop` | | Stops every coater |
 
-```console
-$ curl -s -X POST http://127.0.0.1:8000/api/run -H "Content-Type: application/json" -d '{"rpm": 3001, "accel": 5, "hold": 10}'
-{"detail":"3001 rpm is above the 3000 rpm limit"}
-```
+An unknown id gives 404.
 
-The speed limit is 3000 rpm by default, set by the user; change it
-with `--max-rpm`. ACL may be up to 99.9 s and the step time up to
-999.9 s, the longest the keypad's LCD can show. The gates of
-`bridge run` apply (vacuum on, vacuum reading at least `--min-vacuum`,
-spindle still), and a key on the machine, a lost cable or a vacuum
-drop stops a run.
+The speed limit is 3000 rpm by default, set by the user; change it in
+`coaters.toml` (`max_rpm`, for all coaters under `[limits]` or for one
+coater in its table) or with `--max-rpm`. ACL may be up to 99.9 s and
+the step time up to 999.9 s, the longest the keypad's LCD can show. The
+gates of `bridge run` apply (vacuum on, vacuum reading at least
+`min_vacuum`, spindle still), and a key on the machine, a lost link or a
+vacuum drop stops a run.
 
-**One vacuum state, two VACUUM keys.** The PC holds the vacuum state
-and puts it into every frame it forwards to the mainboard. It starts
-from the keypad's state; the page's VACUUM key sets it, and each press
-of the machine's VACUUM key toggles it. The vacuum is never switched
-off while the spindle turns. The keypad's LCD follows a change from
-the page too: its `V` mark and `Vac` value are drawn from the vacuum
-reading the mainboard reports (`V` shows above 300), not from the
-keypad's own key.
+**One vacuum state, two VACUUM keys.** The PC holds each coater's
+vacuum state and puts it into every frame it forwards to the
+mainboard. It starts from the keypad's state; the page's VACUUM key
+sets it, and each press of the machine's VACUUM key toggles it. The
+vacuum is never switched off while the spindle turns. The keypad's LCD
+follows a change from the page too: its `V` mark and `Vac` value are
+drawn from the vacuum reading the mainboard reports (`V` shows above
+300), not from the keypad's own key.
 
+## Example session
 
-Bench results on 2026-11-17, with the page operated by a headless
-browser (`claude_test/web_gui/verify_web_gui.py`):
-
-| Test | Page showed | Machine |
-|---|---|---|
-| START/STOP on the page; 2100 rpm, ACL 5 s, 10 s | Set 0 to 2100; Act 419, 921, 1427, 1942, then 2099-2100 rpm; END | Act at 99% after 5.16 s, held 10 s, stopped |
-| START/STOP pressed again 8 s into a 1000 rpm run | Set 0 at once, Act 0, STANDBY | 999 to 0 rpm within 0.36 s of the click |
-
-## Example terminal session
-
-A full session from a fresh clone to a PC-driven run. Every output
-below was copied from a real terminal on the bench PC (2026-11-17);
-`$` lines are typed, the rest is printed. The bridge run is the one in
-`claude_test/rs232_probe/sessions/20261117_103946_bridge_run_2100rpm/`,
-the start-order steps (9-11) are in
-`claude_test/rs232_probe/sessions/20261117_114805_start_order/`.
-Messages from later versions can differ slightly (for example
-"press VACUUM on the keypad or the page", and the 3000 rpm limit).
+From a configured board to a PC-driven run on two coaters. The outputs
+were copied from the bench PC (Windows 11, 2026-12-07), where the
+boards answered at .115 and .114; trimmed lines are marked `...`.
 
 ### Start order
 
 ```mermaid
 flowchart TD
-    A["Power on the coater<br/>plug in both KW-525 cables"] --> B["bridge identify<br/>which cable is the keypad side"]
+    A["Power on the coaters and the WIZ752SR boards<br/>19200 8N1, TCP server, fixed address"] --> B["bridge --host ... identify<br/>keypad on 5001 for every board"]
     B --> C{"How do you want<br/>to run it?"}
-    C -->|terminal| D["bridge forward<br/>keypad works"]
-    C -->|browser| E["server<br/>keypad works, page at 127.0.0.1:8000"]
-    D --> F["Wafer on the chuck, lid closed<br/>VACUUM on (keypad, or page with the server)"]
-    E --> F
-    F --> G["bridge run ... --yes<br/>or START/STOP on the page"]
-    G --> H["Ctrl+C when done<br/>the keypad is dead until a bridge<br/>or the server runs again"]
+    C -->|browser, every coater| E["server --config coaters.toml<br/>keypads work, page at 127.0.0.1:8080"]
+    C -->|terminal, one coater| D["bridge --host ... forward<br/>keypad works"]
+    E --> F["Substrate on the chuck, lid closed<br/>VACUUM on (keypad or page)"]
+    D --> F
+    F --> G["START/STOP on the page<br/>or bridge run ... --yes"]
+    G --> H["Ctrl+C when done<br/>the keypads are dead until<br/>the server or a bridge runs again"]
 ```
 
-1. **Power and cables first.** `identify` can only tell the cables
-   apart while the keypad is powered and sending.
-2. **`identify` before anything else**, to learn which cable faces
-   the keypad. It only reads.
-3. **Start exactly one program: the bridge or the server.** Each one
-   locks both cables, so a second one stops with "is in use" (step 10).
-   With nothing running, the keypad cannot reach the mainboard.
-4. **VACUUM on**, with a substrate on the chuck: at the keypad, or
-   with the page's VACUUM key when the server runs. Then start the run
-   from the terminal or the page.
-5. **Ctrl+C to stop the program.** The mainboard then keeps the vacuum
-   on and stops the spindle by itself; start `forward` or the server
-   again to use the keypad.
+1. **Boards first.** `identify` can only tell the channels apart while
+   the keypad is powered and sending.
+2. **One program per board.** A channel takes one client, so a second
+   program is refused ("refused the connection"). Run the server for
+   everyday use; it covers every coater.
+3. **VACUUM on**, with a substrate on the chuck, then start the run.
+4. **Ctrl+C to stop the program.** Each mainboard then stops its
+   spindle by itself and keeps the vacuum on; start the server again to
+   use the keypads.
 
-**1. Get the code and its dependencies.** Ubuntu 24.04 blocks a
-system-wide `pip install`, so use a virtual environment. `[test]` adds
-pytest, httpx and ruff; the playwright package used by
-`claude_test/web_gui/` is not included.
+**1. Check the boards.**
 
 ```console
-$ git clone https://github.com/coport-uni/SpinCoaterAutomationMidas.git
-$ cd SpinCoaterAutomationMidas
-$ python3 -m venv .venv && . .venv/bin/activate
-$ pip install -e ".[test]"
+$ python -m spincoater_midas.bridge --host 192.168.1.115 identify
+silent      socket://192.168.1.115:5000
+keypad      socket://192.168.1.115:5001
+$ python -m spincoater_midas.bridge --host 192.168.1.114 identify
+silent      socket://192.168.1.114:5000
+keypad      socket://192.168.1.114:5001
 ```
 
-**2. Run the tests.** They need no hardware: the bridge tests use a
-simulated keypad and mainboard.
+Before the baud rate was changed from the factory 115200, the keypad
+channel received only `0x00` and `0xE0` bytes; `identify` now calls
+that `garbled`.
+
+**2. Listen, then forward, on one coater.** With nothing forwarding,
+the keypad gets no answer and repeats its frame every 2.1 s. Forwarding
+brings the mainboard in.
 
 ```console
-$ python3 -m pytest
-============================= test session starts ==============================
-platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
-rootdir: /workspace/SpinCoaterAutomationMidas
-configfile: pyproject.toml
-testpaths: tests
-plugins: anyio-4.16.0
-collected 38 items
-
-tests/test_bridge.py ...............                                     [ 39%]
-tests/test_jp4_protocol.py ...............                               [ 78%]
-tests/test_server.py ........                                            [100%]
-
-======================== 38 passed, 1 warning in 0.22s =========================
-```
-
-(The warning is Starlette's notice that its test client wants
-`httpx2`; it does not affect the results.)
-
-**3. See what the bridge can do.**
-
-```console
-$ python3 -m spincoater_midas.bridge --help
-usage: bridge.py [-h] [--keypad-port KEYPAD_PORT]
-                 [--mainboard-port MAINBOARD_PORT] [--log LOG]
-                 {identify,listen,forward,run} ...
-
-Put the PC between keypad and mainboard on JP4 (wiring B).
-
-positional arguments:
-  {identify,listen,forward,run}
-    identify            find which port faces which board
-    listen              log both directions, write nothing
-    forward             pass frames both ways so the keypad works
-    run                 drive one step from the PC
-
-options:
-  -h, --help            show this help message and exit
-  --keypad-port KEYPAD_PORT
-  --mainboard-port MAINBOARD_PORT
-  --log LOG             CSV file for every frame and event
-```
-
-**4. Find the two cables.** Plug in both KW-525 cables, power the
-coater, and let `identify` listen for 2 s. The cable that hears `C`
-frames faces the keypad. The other one is silent because the mainboard
-only answers the keypad, and nothing is forwarding yet.
-
-```console
-$ ls /dev/serial/by-id/
-usb-Prolific_Technology_Inc._USB-Serial_Controller_AUCGb144J08-if00-port0
-usb-Prolific_Technology_Inc._USB-Serial_Controller_BHCWb144J08-if00-port0
-$ python3 -m spincoater_midas.bridge identify
-silent    /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_AUCGb144J08-if00-port0
-keypad    /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_BHCWb144J08-if00-port0
-$ K=/dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_BHCWb144J08-if00-port0
-$ M=/dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_AUCGb144J08-if00-port0
-```
-
-**5. Listen without sending anything.** With no PC forwarding, the
-keypad gets no answer and retries about every 2.1 s, so 5 s gives only
-three frames and no mainboard status.
-
-```console
-$ python3 -m spincoater_midas.bridge --keypad-port $K --mainboard-port $M \
-      --log listen.csv listen --seconds 5
+$ python -m spincoater_midas.bridge --host 192.168.1.115 --log listen.csv listen --seconds 10
 bad frames: 0; last mainboard status: None
-$ cat listen.csv
-monotonic,event,detail
-1982673.688,wall_clock,2026-11-17 10:48:31.503939
-1982673.764,keypad_rx,C2100000000056
-1982675.865,keypad_rx,C2100000000056
-1982677.965,keypad_rx,C2100000000056
-```
-
-**6. Forward, so the keypad works as before.** Use the panel normally
-while this runs; give a long `--seconds` for a working session.
-
-```console
-$ python3 -m spincoater_midas.bridge --keypad-port $K --mainboard-port $M \
-      --log forward.csv forward --seconds 30
+$ python -m spincoater_midas.bridge --host 192.168.1.115 --log forward.csv forward --seconds 30
 bad frames: 0; last mainboard status: MainboardStatus(vacuum_reading=0, speed_rpm=0, tail='0000')
 ```
 
-**7. Let the PC run one step.** Put a wafer on the chuck, close the
-lid, and keep the e-stop in reach. Start the command, then press
-**VACUUM** (only VACUUM) on the keypad. The PC waits up to 60 s for
-the vacuum to hold a substrate, counts down 3 s, ramps to 2100 rpm in
-5 s, holds 10 s, and stops. A key press, a silent link or a vacuum
-drop during the run stops the spindle; each of these was tried on the
-machine (see the abort tests under [Wiring B bridge](#wiring-b-bridge)).
+**3. Start the server for both coaters.**
 
 ```console
-$ python3 -m spincoater_midas.bridge --keypad-port $K --mainboard-port $M \
-      --log run.csv run --rpm 2100 --accel 5 --hold 10 --yes
-not ready: no frames from the keypad
-not ready: vacuum is off (press VACUUM on the keypad)
-not ready: vacuum reading 176 is below 400 (is a substrate on the chuck?)
-starting in 3 s (Ctrl+C to cancel)
-starting in 2 s (Ctrl+C to cancel)
-starting in 1 s (Ctrl+C to cancel)
-step completed; peak measured 2100 rpm
-bad frames: 0; last mainboard status: MainboardStatus(vacuum_reading=642, speed_rpm=0, tail='0000')
-```
-
-(The `not ready` lines repeat every 0.5 s while waiting; duplicates
-are removed here.) The step ends with speed 0 and the vacuum still on.
-Start `forward` again and press VACUUM to release the wafer: while no
-bridge is running the keypad cannot reach the mainboard, and the
-mainboard keeps its last command.
-
-**8. Read the log.** Every frame is one CSV row; decode it with the
-parser. (On the bench the log was `bridge.csv` in the session folder.)
-
-```console
-$ grep -m1 run_start run.csv
-1982193.781,run_start,"StepProfile(target_rpm=2100, acceleration_seconds=5.0, hold_seconds=10.0)"
-$ grep run_end run.csv
-1982209.283,run_end,step completed
-$ python3 -c 'from spincoater_midas import jp4_protocol as jp4
-print(jp4.parse_mainboard_frame("38209C70000070"))'
-MainboardStatus(vacuum_reading=643, speed_rpm=1993, tail='0000')
-```
-
-**9. Or start the web server instead of the bridge.** It forwards on
-its own, so the keypad works while it runs. Open
-`http://127.0.0.1:8000/` and use START/STOP on the page.
-
-```console
-$ python3 -m spincoater_midas.server --keypad-port $K --mainboard-port $M
-INFO:     Started server process [202027]
+$ python -m spincoater_midas.server --config coaters.toml --log-dir logs
+coater1: Coater 1, keypad socket://192.168.1.115:5001, mainboard socket://192.168.1.115:5000
+coater2: Coater 2, keypad socket://192.168.1.114:5001, mainboard socket://192.168.1.114:5000
+INFO:     Started server process [50796]
 INFO:     Waiting for application startup.
 INFO:     Application startup complete.
-INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+INFO:     Uvicorn running on http://127.0.0.1:8080 (Press CTRL+C to quit)
 ```
 
-In a second terminal:
+**4. Run a step on each coater.** The page does this with VACUUM and
+START/STOP. The bench used
+[claude_test/wiz752sr/run_check.py](claude_test/wiz752sr/run_check.py),
+which calls the same API, records the status every 0.2 s and prints a
+summary; one copy per coater ran at the same time:
 
 ```console
-$ curl -s http://127.0.0.1:8000/api/status
-{"state":"forwarding","countdown_seconds":null,"elapsed_seconds":null,"profile":null,"set_rpm":0,"act_rpm":0,"vacuum_reading":0,"keypad":{"vacuum":false,"run":false,"speed_rpm":0},"links":{"keypad":true,"mainboard":true},"ready_problem":"vacuum is off (press VACUUM on the keypad)","last_result":null,"bad_frames":0,"limits":{"max_rpm":2100,"min_vacuum":400,"start_vacuum":400}}
+$ python claude_test/wiz752sr/run_check.py --server http://127.0.0.1:8080 \
+      --coater coater1 --rpm 1234 --accel 5 --hold 5 --vacuum-off-after --out coater1_polls.csv
+before: links {'keypad': True, 'mainboard': True}, vacuum_on False, reading 0, act 0
+vacuum on -> HTTP 200
+vacuum reading 524; ready_problem ''
+run {'rpm': 1234, 'accel': 5.0, 'hold': 5.0} -> HTTP 202
+vacuum off -> HTTP 200
+result: {'completed': True, 'reason': 'step completed', 'peak_measured_rpm': 1234}
+running 49 polls, 10.1 s
+act peak 1234 rpm
+...
+vacuum during run: min 642, max 646
+bad frames 0; log coater1_polls.csv
 ```
 
-**10. Only one program at a time.** While the server runs, the cables
-are locked:
+What coater 1 reported, about once a second (from `coater1_polls.csv`;
+time from the run request):
+
+| t (s) | State | Set (rpm) | Act (rpm) | Vac |
+|---|---|---|---|---|
+| 0.0 | countdown | 0 | 0 | 524 |
+| 1.1 | countdown | 0 | 0 | 642 |
+| 4.1 | running | 271 | 193 | 646 |
+| 6.0 | running | 740 | 675 | 646 |
+| 8.0 | running | 1234 | 1187 | 646 |
+| 9.1 | running | 1234 | 1232 | 646 |
+| 11.0 | running | 1234 | 1231 | 642 |
+| 13.1 | running | 0 | 1232 | 642 |
+
+The vacuum reading rises from 524 to 646 during the countdown as the
+substrate seats; the speed follows the 5 s ramp and holds 1231-1233
+rpm; at 13.1 s the command drops to 0 and the spindle stops within
+about 0.7 s.
+
+**5. One client per board.** While the server runs, a second program is
+turned away:
 
 ```console
-$ python3 -m spincoater_midas.bridge identify
-busy      /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_AUCGb144J08-if00-port0
-busy      /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_BHCWb144J08-if00-port0
-$ python3 -m spincoater_midas.bridge --keypad-port $K --mainboard-port $M forward --seconds 5
-error: /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_BHCWb144J08-if00-port0 is in use; is the bridge or the server already running?
-$ python3 -m spincoater_midas.server --keypad-port $K --mainboard-port $M --port 8001
-error: /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_BHCWb144J08-if00-port0 is in use; is the bridge or the server already running?
-```
-
-**11. Stop the server with Ctrl+C.** The cables are free again:
-
-```console
-INFO:     127.0.0.1:47926 - "GET /api/status HTTP/1.1" 200 OK
-^C
-INFO:     Shutting down
-INFO:     Waiting for application shutdown.
-INFO:     Application shutdown complete.
-INFO:     Finished server process [202027]
-bad frames: 0
-$ python3 -m spincoater_midas.bridge identify
-silent    /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_AUCGb144J08-if00-port0
-keypad    /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_BHCWb144J08-if00-port0
+$ python -m spincoater_midas.bridge --host 192.168.1.115 listen --seconds 1
+error: socket://192.168.1.115:5001 refused the connection; is the bridge, the server or the WIZnet tool's Terminal already connected?
 ```
 
 ## Safety rules
@@ -723,26 +687,28 @@ keypad    /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_B
 - **The operator starts every run, and stays at the machine.** With
   the keypad, that is START. With `bridge run`, it is the operator
   turning VACUUM on: the PC starts 3 s after the vacuum holds a
-  substrate. With the server, it is START/STOP on the page. The vacuum
-  is switched only by a person, at the keypad or on the page; no
-  script switches vacuum or power on its own.
+  substrate. With the server, it is START/STOP on the page.
 - **The vacuum is never released while the spindle turns,** whichever
   VACUUM key is pressed.
 - **Check the recipe's step count before START.** All steps run.
 - **Lid closed, e-stop within reach** for every run.
-- **In setup B the PC sits between the STOP key and the motor.** If the
-  PC program hangs, the keypad's STOP no longer reaches the mainboard.
-  Before relying on B, confirm that the e-stop cuts the motor without
-  help from the link, and find out what the mainboard does when frames
-  stop arriving.
-- **In setup B the panel is dead whenever the bridge is not running.**
-  The mainboard stops the spindle by itself when frames stop, but keeps
-  the vacuum on until a frame says otherwise. Leave `forward` running
-  whenever the operator should use the keypad.
+- **The PC sits between the STOP key and the motor.** If the server
+  hangs, the keypad's STOP no longer reaches the mainboard. When frames
+  stop, the mainboard stops the spindle by itself and keeps the vacuum
+  on (bench, 2026-11-17); the e-stop must still cut the motor without
+  help from the link.
+- **The panel is dead whenever the server is not running.** Leave the
+  server running whenever an operator should use a keypad.
+- **A lost network link stops a run** after 0.5 s of silence, the same
+  as a pulled cable. Pulling the LAN cable during a run has not yet been
+  tried on the machine.
 - **START and STOP are one key.** Pressing it during a PC run starts the
   keypad's own recipe. The bridge stops the PC run and then holds the
   spindle at 0 rpm until the keypad's recipe ends; it never hands the
   spindle to a recipe it did not see start.
+- **Give each board a fixed address.** `coaters.toml` names coaters by
+  address; if DHCP hands a board a new one, the page loses that coater
+  (and could reach a different one if addresses swap).
 
 ## Open questions
 
@@ -750,6 +716,8 @@ keypad    /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_B
   frames stop? It does stop by itself and keeps the vacuum (bench,
   2026-11-17), but it sends nothing meanwhile, so the delay is not
   measured.
+- Can the WIZ752SR's 60-75 ms per leg be shortened, for example by
+  setting its packing character to ETX (`03`)?
 - Meaning of the keypad's constant `210` and of the always-zero fields.
 - Why the LCD showed `Act 0246rpm` while the speed was about 1232 rpm.
 - White to SP3232 pin 13 was not traced by continuity (it was inferred
@@ -766,6 +734,8 @@ keypad    /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_B
 | ACL | Acceleration time: how long the ramp to the set speed takes |
 | Step / recipe | A recipe is a list of steps (speed, time, ACL); seller spec sheets list 20 recipes and 50 steps |
 | RS-232 | A serial standard that uses about ±5-15 V; "idle" is negative |
+| WIZ752SR | WIZnet board with two RS-232 channels, each reachable as a TCP port |
+| TCP server mode | The board waits for the PC to connect to its port; one client per channel |
 | STX / ETX | Start-of-text (0x02) and end-of-text (0x03) bytes framing each message |
 | Checksum | Two hex characters that let the receiver detect a corrupted frame |
 
@@ -773,12 +743,14 @@ keypad    /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_B
 
 | Document | Contents |
 |---|---|
+| [coaters.toml](coaters.toml) | The coaters the server drives |
 | [docs/jp4_protocol.md](docs/jp4_protocol.md) | Protocol notes and evidence, field by field |
 | [docs/jp4_voltage_measurement.md](docs/jp4_voltage_measurement.md) | Multimeter readings on JP4 |
 | [docs/front_panel_operation.md](docs/front_panel_operation.md) | Panel keys, editing, deleting steps |
 | [docs/media/index.md](docs/media/index.md) | Every recorded video and still, with times |
 | [hardware/](hardware/) | CAD for printed parts (DB9 dual bracket) |
-| [claude_test/README.md](claude_test/README.md) | Index of capture tools and sessions |
+| [claude_test/wiz752sr/](claude_test/wiz752sr/) | WIZnet configuration tool, loopback test, run check, Ethernet bench sessions |
+| [claude_test/README.md](claude_test/README.md) | Index of test tools and sessions |
 | [ToDo.md](ToDo.md) | Task history |
 
 Related project: the similar approach on a Laurell spin coater,

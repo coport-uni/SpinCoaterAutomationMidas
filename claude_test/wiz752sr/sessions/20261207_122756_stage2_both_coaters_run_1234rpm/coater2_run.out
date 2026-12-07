@@ -1,0 +1,11 @@
+before: links {'keypad': True, 'mainboard': True}, vacuum_on False, reading 0, act 0
+vacuum on -> HTTP 200
+vacuum reading 556; ready_problem ''
+run {'rpm': 1234, 'accel': 5.0, 'hold': 5.0} -> HTTP 202
+vacuum off -> HTTP 200
+result: {'completed': True, 'reason': 'step completed', 'peak_measured_rpm': 1233}
+running 50 polls, 10.2 s
+act peak 1233 rpm
+hold (from ACL + 1 s): avg 1180 rpm, min 192, max 1233
+vacuum during run: min 624, max 655
+bad frames 0; log claude_test/wiz752sr/sessions/20261207_122756_stage2_both_coaters_run_1234rpm/coater2_polls.csv

@@ -1,6 +1,7 @@
 # Draws the README figures from the recorded sessions; rerun after new recordings. Needs matplotlib.
 import csv
 import pathlib
+import sys
 
 import matplotlib
 
@@ -415,53 +416,69 @@ def arrow(ax, x0, x1, y, color, outline=False):
     )
 
 
-def wiring_b():
-    fig, ax = plt.subplots(figsize=(12, 6.4))
+def wiring_wiz752sr():
+    """JP4 cut in two, each half on one WIZ752SR channel, LAN to the PC."""
+    fig, ax = plt.subplots(figsize=(12, 7.2))
     ax.set_xlim(0, 100)
-    ax.set_ylim(0, 60)
+    ax.set_ylim(0, 68)
     ax.axis("off")
     box(ax, 1, 8, 16, 42, "Keypad", "MS-SN-KB12D\nJP4", fill="#e7efe9")
     box(ax, 83, 8, 16, 42, "Mainboard", "JP4 cable\nend", fill="#e7efe9")
-    box(ax, 28, 28, 14, 20, "KW-525 #1", "keypad side\nDB9")
-    box(ax, 58, 28, 14, 20, "KW-525 #2", "mainboard side\nDB9")
-    box(ax, 42, 51, 16, 8, "PC", "forwards or overrides", fill="#eef4fc")
-    ax.plot([35, 35, 42], [48, 55, 55], color=box_edge, linewidth=1.5)
-    ax.plot([65, 65, 58], [48, 55, 55], color=box_edge, linewidth=1.5)
-    ax.text(33.5, 52, "USB", fontsize=8.5, color=ink_muted, ha="right")
-    ax.text(66.5, 52, "USB", fontsize=8.5, color=ink_muted)
-
-    arrow(ax, 17, 28, 42, wire["blue"])
-    ax.text(22.5, 43.6, "Blue", ha="center", fontsize=9.5, color=ink)
-    ax.text(
-        22.5, 40.4, "to DB9 2", ha="center", va="top", fontsize=8.5, color=ink
+    # The board around its two channels.
+    ax.add_patch(
+        FancyBboxPatch(
+            (27.5, 26),
+            45,
+            27,
+            boxstyle="round,pad=0,rounding_size=1.2",
+            facecolor="#fbeee9",
+            edgecolor=box_edge,
+            linewidth=1.2,
+        )
     )
-    arrow(ax, 28, 17, 34, wire["white"], outline=True)
-    ax.text(22.5, 35.6, "White", ha="center", fontsize=9.5, color=ink)
     ax.text(
-        22.5, 32.4, "from DB9 3", ha="center", va="top", fontsize=8.5, color=ink
-    )
-
-    arrow(ax, 72, 83, 42, wire["blue"])
-    ax.text(77.5, 43.6, "Blue", ha="center", fontsize=9.5, color=ink)
-    ax.text(
-        77.5,
-        40.4,
-        "from DB9 3",
-        fontsize=8.5,
-        color=ink,
+        50,
+        50.6,
+        "WIZ752SR-125",
         ha="center",
-        va="top",
-    )
-    arrow(ax, 83, 72, 34, wire["white"], outline=True)
-    ax.text(77.5, 35.6, "White", ha="center", fontsize=9.5, color=ink)
-    ax.text(
-        77.5,
-        32.4,
-        "to DB9 2",
-        fontsize=8.5,
+        va="center",
+        fontsize=12,
+        fontweight="bold",
         color=ink,
-        ha="center",
-        va="top",
+    )
+    box(ax, 29, 28, 15, 18, "Channel #1", "TCP 5001\nDB9 keypad")
+    box(ax, 56, 28, 15, 18, "Channel #0", "TCP 5000\nDB9 mainboard")
+    box(ax, 37, 59.5, 26, 8, "PC", "forwards or overrides", fill="#eef4fc")
+    ax.plot([50, 50], [53, 59.5], color=box_edge, linewidth=2.2)
+    ax.text(
+        51.2,
+        56.5,
+        "LAN, both channels",
+        fontsize=8.5,
+        color=ink_muted,
+        va="center",
+    )
+
+    arrow(ax, 17, 29, 42, wire["blue"])
+    ax.text(23, 43.6, "Blue", ha="center", fontsize=9.5, color=ink)
+    ax.text(
+        23, 40.4, "to DB9 2", ha="center", va="top", fontsize=8.5, color=ink
+    )
+    arrow(ax, 29, 17, 34, wire["white"], outline=True)
+    ax.text(23, 35.6, "White", ha="center", fontsize=9.5, color=ink)
+    ax.text(
+        23, 32.4, "from DB9 3", ha="center", va="top", fontsize=8.5, color=ink
+    )
+
+    arrow(ax, 71, 83, 42, wire["blue"])
+    ax.text(77, 43.6, "Blue", ha="center", fontsize=9.5, color=ink)
+    ax.text(
+        77, 40.4, "from DB9 3", ha="center", va="top", fontsize=8.5, color=ink
+    )
+    arrow(ax, 83, 71, 34, wire["white"], outline=True)
+    ax.text(77, 35.6, "White", ha="center", fontsize=9.5, color=ink)
+    ax.text(
+        77, 32.4, "to DB9 2", ha="center", va="top", fontsize=8.5, color=ink
     )
 
     ax.plot([17, 83], [19, 19], color=wire["red"], linewidth=3.4, zorder=3)
@@ -482,12 +499,12 @@ def wiring_b():
         fontsize=9.5,
         color=ink,
     )
-    for x in (35, 65):
+    for x in (36.5, 63.5):
         ax.plot([x, x], [12, 28], color=wire["black"], linewidth=2.2, zorder=2)
         ax.add_patch(plt.Circle((x, 12), 0.8, color=wire["black"], zorder=4))
         ax.text(
             x + 0.8,
-            25.2,
+            23.2,
             "5 GND",
             fontsize=8.5,
             color=ink,
@@ -495,11 +512,11 @@ def wiring_b():
         )
     ax.text(
         50,
-        44,
-        "Blue and White are cut\nbetween the boards",
+        37,
+        "Blue, White\ncut between\nthe boards",
         ha="center",
         va="center",
-        fontsize=9.5,
+        fontsize=8.5,
         color="#a33a1c",
         bbox={
             "boxstyle": "round,pad=0.4",
@@ -697,7 +714,12 @@ def check_layout(fig):
 if __name__ == "__main__":
     out_dir.mkdir(parents=True, exist_ok=True)
     failed = False
-    for draw in (frame_anatomy, run_profile, wiring_b, db9_faces):
+    # Draw only the figures named on the command line, or all of them.
+    figures = (frame_anatomy, run_profile, wiring_wiz752sr, db9_faces)
+    wanted = set(sys.argv[1:])
+    for draw in figures:
+        if wanted and draw.__name__ not in wanted:
+            continue
         fig = draw()
         problems = check_layout(fig)
         print(f"{draw.__name__}: {len(problems)} overlap(s)")

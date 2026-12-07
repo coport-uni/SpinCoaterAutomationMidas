@@ -793,3 +793,51 @@ transmits on its own), and both boards still need 19200 baud.
 - `wiz752sr_crosswire_test.py` was run through `ruff format` only (the
   syntax tree is unchanged).
 - Tests: 59 passed; ruff check and format clean.
+
+## coaters.toml: use the current DHCP addresses
+
+### Background
+User request (2026-12-07): point `coaters.toml` at .115 / .114 so the
+server command works as is, until the boards get Static IPs.
+
+### Tasks
+- [x] coater1 -> 192.168.1.115, coater2 -> 192.168.1.114 (by MAC)
+- [x] Addresses changed again after the boards restarted: coater1
+      (MAC ...50:C1) -> .110, coater2 (...50:C2) -> .111; found by MAC
+      in the ARP table, checked with `identify`
+- [x] Coater 1 restarted again and came back at .112 (MAC ...50:C1)
+      after about 30 s off the network; `coaters.toml` updated. The
+      running server keeps retrying .110 until it is restarted.
+
+## README figures for the Ethernet setup
+
+### Background
+User request (2026-12-07): bring the README's figures up to date, with
+photos of the current setup "if needed". Two photos supplied: both
+coaters with the laptop showing the web page, and a close-up of a
+WIZ752SR mounted under the orange DB9 bracket (adapters labelled
+메인보드 / 키패드 plug straight into the board).
+
+### Tasks
+- [x] Add both photos to `docs/media/images/` (resized; crop the wall
+      labels out of the wide shot)
+- [x] Ethernet wiring diagram from `make_figures.py` (replaces the
+      KW-525 wiring B drawing)
+- [x] Network overview (PC, router, two WIZ752SR, two coaters) as a
+      mermaid diagram
+- [ ] README and media index; commit to PR #19
+- [x] New demo video (user, 2026-12-07,
+      `docs/KakaoTalk_20261207_133505961.mp4`, 68 s): H.264 copy and GIF
+      with one-sentence captions per scene at font size 18, burned in
+- [x] CAD: `docs/WIZ752SR_125_case_v1.step` (the board's case, changed
+      this time) into `hardware/`, preview views, README
+  - Photos: `setup_two_coaters_ethernet.jpg` (wall label and QR code
+    blurred instead of cropped, which cut the coaters' tops) and
+    `wiz752sr_on_coater.jpg`, 1600 px.
+  - `docs/diagrams/wiring_wiz752sr.png` from `make_figures.py
+    wiring_wiz752sr` (0 overlaps); the other figures were not redrawn.
+  - Video: 720p H.264 with 10 English captions (Fontsize=18, burned
+    in), GIF 480 px 3x 6 fps 6.6 MB, `.srt` kept beside them.
+  - Case: moved to `hardware/`; 119.6 x 91.6 x 21.0 mm, 55.3 cm^3,
+    four standoffs; views rendered with a depth cue added to
+    `render_stl_views.py` (the top view was one flat colour).

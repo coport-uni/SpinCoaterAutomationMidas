@@ -85,15 +85,23 @@ step time, and press START/STOP. STOP ALL stops every coater.
 > spindle on its own and keeps the vacuum on.
 
 <p align="center">
-  <a href="docs/media/videos/20261118_1735_web_control_demo.mp4">
-    <img src="docs/media/videos/20261118_1735_web_control_demo.gif" width="480"
-         alt="The coater spinning at 2200 rpm while the laptop shows the web control page, with the orange DB9 brackets on the side of the machine">
+  <a href="docs/media/videos/20261207_1335_two_coaters_ethernet.mp4">
+    <img src="docs/media/videos/20261207_1335_two_coaters_ethernet.gif" width="480"
+         alt="Two spin coaters driven from one laptop web page: vacuum switched on for each from its tab, both started, both chucks spinning at 2100 rpm, both runs completed">
   </a>
   <br>
-  <sub>A recipe set with the web page's keys (2200 rpm, ACL 2.0 s,
-  5.0 s), vacuum on, and the step run to the end: Act reaches 2198 rpm
-  (3x speed; recorded on 2026-11-18, before the Ethernet boards).
-  Click for the full 47 s video.</sub>
+  <sub>One web page, two coaters over Ethernet (2026-12-07): VACUUM on
+  for each coater from its tab, START on both, both chucks at 2100 rpm
+  (ACL 5 s, 10 s), both runs completed at peaks of 2101 and 2100 rpm
+  (3x speed, captions burned in). Click for the full 68 s video.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/media/images/setup_two_coaters_ethernet.jpg" width="720"
+       alt="Two SPIN-1200D coaters side by side, each with an orange printed case on its right side holding a WIZ752SR board and two DB9 joints, LAN cables running to the network, and a laptop showing the web page with Coater 1 and Coater 2 tabs">
+  <br>
+  <sub>The bench: two coaters, each with a WIZ752SR in a printed case on
+  its right side, and the laptop running the server.</sub>
 </p>
 
 <p align="center">
@@ -138,6 +146,31 @@ claude_test/wiz752sr/              WIZ752SR tool, loopback test, run check, benc
 claude_test/readme_figures/        script that draws the figures in this README
 docs/                              protocol notes, measurements, photos, media
 ```
+
+How the pieces connect:
+
+```mermaid
+flowchart LR
+    PC["PC<br/>server: one bridge per coater<br/>page at 127.0.0.1:8080"] --- NET["LAN switch / router<br/>192.168.1.x"]
+    NET --- W1["WIZ752SR, coater 1<br/>TCP 5000 + 5001"]
+    NET --- W2["WIZ752SR, coater 2<br/>TCP 5000 + 5001"]
+    W1 -- "ch #1: keypad side" --- K1["Keypad 1"]
+    W1 -- "ch #0: mainboard side" --- M1["Mainboard 1"]
+    W2 -- "ch #1: keypad side" --- K2["Keypad 2"]
+    W2 -- "ch #0: mainboard side" --- M2["Mainboard 2"]
+
+    classDef pc fill:#eef4fc,stroke:#2a78d6,color:#11161d
+    classDef wiz fill:#fbeee9,stroke:#c8643c,color:#11161d
+    classDef coater fill:#e7efe9,stroke:#2f7d55,color:#11161d
+    class PC,NET pc
+    class W1,W2 wiz
+    class K1,M1,K2,M2 coater
+```
+
+Each coater keeps its own JP4 link: the keypad's frames go up channel
+#1 to the PC, and the PC sends them (or its own) down channel #0 to the
+mainboard. Adding a coater means adding a board and a `[[coater]]`
+table.
 
 Each JP4 line is opened as a pyserial URL, `socket://HOST:PORT`, so the
 bridge reads and writes the WIZ752SR channels as if they were serial
@@ -443,8 +476,17 @@ about 163. Both match what the LCD showed.
 |---|---|
 | WIZnet WIZ752SR-125, one per coater | Two RS-232 channels on the network (TCP server, ports 5000 and 5001) |
 | LAN switch or router | Joins the boards and the PC on one subnet |
-| DB9 screw-terminal adapters, two per coater | Join the WIZ752SR channels to the cut JP4 wires |
-| DB9 dual bracket (3D-printed), one per coater | Holds the two DB9 joints beside the front panel |
+| DB9 screw-terminal adapters, two per coater | Join the WIZ752SR channels to the cut JP4 wires; they plug straight into the board |
+| WIZ752SR case and DB9 dual bracket (3D-printed), one set per coater | Hold the board and the two DB9 joints on the right side of the machine |
+
+<p align="center">
+  <img src="docs/media/images/wiz752sr_on_coater.jpg" width="640"
+       alt="Right side of a coater: the WIZ752SR board in an orange printed case, with the two DB9 adapters labelled mainboard and keypad plugged into it, JP4 wires coming from the side vents, and power and LAN cables at the bottom">
+  <br>
+  <sub>One coater's link: the JP4 wires leave the side vents into the
+  two DB9 adapters (labelled 메인보드, mainboard, and 키패드, keypad), which plug
+  into the WIZ752SR below; power and LAN enter at the bottom.</sub>
+</p>
 
 ### Wiring
 
@@ -453,6 +495,8 @@ one DB9 joint. Red (+5 V) and Black (ground) stay connected straight
 through, and ground also goes to pin 5 of both joints. Only pins 2, 3
 and 5 are used; the WIZ752SR's channels are wired like a PC serial port
 (pin 2 receives, pin 3 sends).
+
+![Wiring: the keypad's Blue wire goes to channel #1 pin 2 and its White wire comes from channel #1 pin 3; the mainboard's Blue wire comes from channel #0 pin 3 and its White wire goes to channel #0 pin 2; Red and Black run straight through, Black also to pin 5 of both channels; the board's LAN port goes to the PC](docs/diagrams/wiring_wiz752sr.png)
 
 | JP4 wire | Keypad side of the cut | Mainboard side of the cut |
 |---|---|---|
@@ -471,12 +515,26 @@ checks both channels before the board goes on a machine: wire channel
 #0 to channel #1 (pin 2 to pin 3 both ways, pin 5 to pin 5) and send
 data from one TCP port to the other.
 
-### DB9 bracket
+### Printed parts
 
-The user designed a holder that keeps both DB9 joints tidy and upright
-against the right side of the case, beside the front panel. The JP4
-wires come out of the side vents into the top of the holder, and the
-cables to the WIZ752SR leave from the bottom.
+Both parts were designed by the user (Autodesk CAD) and printed in
+orange; they mount on the right side of the case, beside the front
+panel.
+
+**WIZ752SR case.** A tray for the board: four standoffs for its
+mounting holes and two pockets side by side.
+
+![Three views of WIZ752SR_125_case_v1: a shallow tray with four round standoffs in the larger bay and two pockets beside it](docs/media/images/wiz752sr_case_views.png)
+
+| Item | Value |
+|---|---|
+| CAD file | [hardware/WIZ752SR_125_case_v1.step](hardware/WIZ752SR_125_case_v1.step) (STEP AP214, Autodesk export, mm, 2026-11-30) |
+| Overall size | 119.6 x 91.6 x 21.0 mm |
+| Standoffs | four, 7.0 mm across with a 2.5 mm hole |
+| Volume | 55.3 cm^3 of material |
+
+**DB9 dual bracket.** Keeps both DB9 joints tidy and upright. The JP4
+wires come out of the side vents into the top of the holder.
 
 <p align="center">
   <img src="docs/media/images/db9_brackets_on_machine.jpg" width="400"
@@ -493,8 +551,11 @@ cables to the WIZ752SR leave from the bottom.
 | Cable slots | one U-shaped notch per pocket floor, open to the back, 14.6 mm wide |
 | Volume | 30.9 cm^3 of material |
 
-Size, slot width and volume were read from the STEP file with
-OpenCascade; the views above are rendered from the same file.
+Sizes, hole diameters and volumes were read from the STEP files with
+OpenCascade
+([claude_test/cad/step_info.py](claude_test/cad/step_info.py)); the
+views are rendered from the same files
+([claude_test/cad/render_stl_views.py](claude_test/cad/render_stl_views.py)).
 
 ## Web control
 

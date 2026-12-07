@@ -25,7 +25,10 @@ not committed; the copies here are H.264 re-encodes (CRF 28, 720p,
 | [videos/20261118_1638_web_control_demo.mp4](videos/20261118_1638_web_control_demo.mp4) | 40 s | Phone video by the user (2026-11-18): a 2200 rpm, ACL 5.0 s, 10 s step started from the web page; the page shows Set 1540 / Act 1444 rpm during the ramp, then the chuck stops. H.264 720p copy of `docs/KakaoTalk_20261118_163849760.mp4` (1080p HEVC, which not every browser plays). | none (server run without `--log`) |
 | [videos/20261118_1638_web_control_demo.gif](videos/20261118_1638_web_control_demo.gif) | 16 s (2.5x) | Same video at 480 px (the README's first demo, replaced on 2026-11-18 by the 17:35 video). | as above |
 | [videos/20261118_1735_web_control_demo.mp4](videos/20261118_1735_web_control_demo.mp4) | 47 s | Phone video by the user (2026-11-18): the recipe set with the web page's keys (2200 rpm, ACL 2.0 s, 5.0 s), vacuum on (Vac 637), the step run to the end (Act 2198 rpm; page: "step completed (peak 2200 rpm)"), then the vacuum off. The orange DB9 brackets are on the side of the machine. H.264 720p copy of `docs/KakaoTalk_20261118_173513543.mp4` (1080p HEVC). | none (server run without `--log`) |
-| [videos/20261118_1735_web_control_demo.gif](videos/20261118_1735_web_control_demo.gif) | 16 s (3x) | Same video at 480 px, 7 fps, for the top of the README. | as above |
+| [videos/20261118_1735_web_control_demo.gif](videos/20261118_1735_web_control_demo.gif) | 16 s (3x) | Same video at 480 px, 7 fps, the README's top demo until 2026-12-07. | as above |
+| [videos/20261207_1335_two_coaters_ethernet.mp4](videos/20261207_1335_two_coaters_ethernet.mp4) | 68 s | Phone video by the user (2026-12-07): two coaters over Ethernet from one web page. VACUUM on for coater 1 (0-10 s) and coater 2 (10-18 s) from their tabs, START on each, both chucks at 2100 rpm (ACL 5 s, 10 s; 34-45 s), coater 2 holding Act 2098, both runs completed (peaks 2101 and 2100 rpm), each started again. One-sentence English captions per scene burned in (font size 18). H.264 720p copy of `docs/KakaoTalk_20261207_133505961.mp4` (1080p HEVC). | server logs were not kept for this run |
+| [videos/20261207_1335_two_coaters_ethernet.gif](videos/20261207_1335_two_coaters_ethernet.gif) | 23 s (3x) | Same video at 480 px, 6 fps, captions included; the top of the README. | as above |
+| [videos/20261207_1335_two_coaters_ethernet.srt](videos/20261207_1335_two_coaters_ethernet.srt) | | The captions as a subtitle file (10 cues), as burned into the video. | |
 
 ## Images
 
@@ -43,6 +46,9 @@ not committed; the copies here are H.264 re-encodes (CRF 28, 720p,
 | [images/db9_brackets_on_machine.jpg](images/db9_brackets_on_machine.jpg) | Frame at 0:21 of the 17:35 demo video: the printed DB9 brackets on the right side of the case. |
 | [images/db9_bracket_views.png](images/db9_bracket_views.png) | Three rendered views of `hardware/DB9_dual_bracket_v1.step`. |
 | [images/web_gui_two_coaters.png](images/web_gui_two_coaters.png) | The web page with one server for two coaters over Ethernet (2026-12-07): Coater 1 and Coater 2 tabs with address, state and speed, Coater 2 selected, both links up. Headless Edge screenshot; session `claude_test/wiz752sr/sessions/20261207_122756_stage2_both_coaters_run_1234rpm/`. |
+| [images/setup_two_coaters_ethernet.jpg](images/setup_two_coaters_ethernet.jpg) | Photo by the user (2026-12-07): both coaters with their WIZ752SR cases and LAN cables, and the laptop showing the page. Resized to 1600 px; a wall label and QR code at the top right are blurred. |
+| [images/wiz752sr_on_coater.jpg](images/wiz752sr_on_coater.jpg) | Photo by the user (2026-12-07): the WIZ752SR in its printed case on the right side of a coater, DB9 adapters labelled 메인보드 / 키패드 plugged into it. Resized to 1600 px. |
+| [images/wiz752sr_case_views.png](images/wiz752sr_case_views.png) | Three rendered views of `hardware/WIZ752SR_125_case_v1.step`. |
 
 ## Other photos in `docs/`
 

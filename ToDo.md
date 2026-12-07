@@ -756,7 +756,8 @@ transmits on its own), and both boards still need 19200 baud.
 - [x] README: Quickstart for the WIZnet setup as the first section
       (settings, wiring, `coaters.toml`, start the server); Setup D in
       Bench setup; the USB cable path kept as an alternative
-- [ ] Commit, PR (awaiting user approval to merge)
+- [x] Commit, PR (awaiting user approval to merge)
+  - PR #19 opened; merge waits for the user.
 
 ### Changes (2026-12-07)
 - User: the WIZnet configuration tool is committed with the example in

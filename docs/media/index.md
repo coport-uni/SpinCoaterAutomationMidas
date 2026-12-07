@@ -42,6 +42,7 @@ not committed; the copies here are H.264 re-encodes (CRF 28, 720p,
 | [images/run_blue_lcd_keypoints.jpg](images/run_blue_lcd_keypoints.jpg) | LCD at VACUUM on, START, end of ramp and end of step in the one-step run. |
 | [images/db9_brackets_on_machine.jpg](images/db9_brackets_on_machine.jpg) | Frame at 0:21 of the 17:35 demo video: the printed DB9 brackets on the right side of the case. |
 | [images/db9_bracket_views.png](images/db9_bracket_views.png) | Three rendered views of `hardware/DB9_dual_bracket_v1.step`. |
+| [images/web_gui_two_coaters.png](images/web_gui_two_coaters.png) | The web page with one server for two coaters over Ethernet (2026-12-07): Coater 1 and Coater 2 tabs with address, state and speed, Coater 2 selected, both links up. Headless Edge screenshot; session `claude_test/wiz752sr/sessions/20261207_122756_stage2_both_coaters_run_1234rpm/`. |
 
 ## Other photos in `docs/`
 

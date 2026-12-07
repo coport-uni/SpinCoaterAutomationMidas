@@ -1,0 +1,10 @@
+﻿# Bench copy of coaters.toml with the addresses DHCP gave on 2026-12-07.
+[[coater]]
+id = "coater1"
+name = "Coater 1"
+host = "192.168.1.115"
+
+[[coater]]
+id = "coater2"
+name = "Coater 2"
+host = "192.168.1.114"

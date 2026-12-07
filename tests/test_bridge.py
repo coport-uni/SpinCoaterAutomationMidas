@@ -388,3 +388,152 @@ def test_vacuum_stays_on_while_the_spindle_turns():
     assert bench.vacuum_command() is True
     bench.last_status = jp4.MainboardStatus(wafer_vacuum, 0, "0000")
     assert bench.vacuum_command() is False
+
+
+class FailingPort(FakePort):
+    """A `FakePort` whose connection drops at ``fail_at``."""
+
+    def __init__(self, clock: FakeClock, source, fail_at: float) -> None:
+        super().__init__(clock, source)
+        self.fail_at = fail_at
+        self.closed = False
+
+    def check(self) -> None:
+        import serial
+
+        if self.clock.now >= self.fail_at:
+            raise serial.SerialException("socket disconnected")
+
+    @property
+    def in_waiting(self) -> int:
+        self.check()
+        return FakePort.in_waiting.fget(self)
+
+    def write(self, data: bytes) -> None:
+        self.check()
+        super().write(data)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_coater_urls_name_both_channels():
+    """Channel 1 (5001) faces the keypad, channel 0 (5000) the mainboard."""
+    assert bridge_module.coater_urls("192.168.1.111") == (
+        "socket://192.168.1.111:5001",
+        "socket://192.168.1.111:5000",
+    )
+
+
+def test_lost_line_aborts_run_then_reopens():
+    """A dropped TCP link stops the run like a pulled cable, then heals."""
+    run_start = [0.0]
+    bench, clock, keypad_port, mainboard_port = make_bench()
+    failing = FailingPort(clock, keypad_port.source, fail_at=float("inf"))
+    bench.keypad.port = failing
+    reopened = []
+
+    def reopen():
+        port = FakePort(clock, keypad_port.source)
+        port.next_time = clock.now
+        reopened.append(port)
+        return port
+
+    bench.keypad.reopen = reopen
+    bench.spin(1.0, bench.forward_once)
+    run_start[0] = clock.now
+    failing.fail_at = clock.now + fault_time
+    result = bench.run_step(scenario, min_vacuum)
+
+    assert_aborted_near_fault(
+        result, mainboard_port, run_start[0], "keypad went quiet"
+    )
+    assert failing.closed
+    bench.spin(2.0, bench.forward_once)
+    assert len(reopened) == 1
+    assert not bench.is_quiet(bench.last_command_time)
+    forwarded = sent_commands(mainboard_port, since=clock.now - 0.5)
+    assert forwarded and all(not c.run for _, c in forwarded)
+
+
+def test_failed_reopen_is_retried_once_a_second():
+    """While the board is unreachable the bridge keeps trying, gently."""
+    import serial
+
+    bench, clock, _, _ = make_bench()
+    attempts = []
+
+    def reopen():
+        attempts.append(clock.now)
+        raise serial.SerialException("timed out")
+
+    bench.keypad.port = None
+    bench.keypad.reopen = reopen
+    bench.keypad.next_attempt = 0.0
+    bench.spin(3.5, bench.forward_once)
+    assert len(attempts) == 4
+    assert bench.ready_problem(min_vacuum) == "no frames from the keypad"
+
+
+def test_silent_line_is_reopened():
+    """A connection the board dropped without telling the PC is renewed."""
+    bench, clock, _, mainboard_port = make_bench(mainboard_silent_at=0.0)
+    reopened = []
+
+    def reopen():
+        reopened.append(clock.now)
+        return mainboard_port
+
+    bench.mainboard.reopen = reopen
+    bench.spin(bridge_module.stale_link_seconds + 2.0, bench.forward_once)
+    assert len(reopened) == 1
+    assert reopened[0] >= bridge_module.stale_link_seconds
+
+
+def test_refused_tcp_connection_is_reported_as_busy(monkeypatch):
+    """The WIZ752SR refuses a second client; say so, not a traceback."""
+    import serial
+
+    class Refusing:
+        timeout = None
+
+        def open(self):
+            raise serial.SerialException(
+                "Could not open port socket://h:5000: "
+                "[WinError 10061] No connection could be made"
+            )
+
+    monkeypatch.setattr(serial, "serial_for_url", lambda *a, **k: Refusing())
+    with pytest.raises(bridge_module.PortBusyError, match="refused"):
+        bridge_module.open_port("socket://h:5000")
+    assert bridge_module.identify(["socket://h:5000"], seconds=0) == {
+        "socket://h:5000": "busy"
+    }
+
+
+def test_identify_reports_unreachable_and_garbled(monkeypatch):
+    """No board answers, or bytes arrive at the wrong baud rate."""
+    import serial
+
+    class Garbled:
+        in_waiting = 4
+
+        def read(self, size):
+            return b"\xe0\x00\xe0\x00"[:size]
+
+        def close(self):
+            pass
+
+    def fake_open(path):
+        if path == "socket://off:5000":
+            raise serial.SerialException("timed out")
+        return Garbled()
+
+    monkeypatch.setattr(bridge_module, "open_port", fake_open)
+    roles = bridge_module.identify(
+        ["socket://off:5000", "socket://on:5001"], seconds=0.05
+    )
+    assert roles == {
+        "socket://off:5000": "unreachable",
+        "socket://on:5001": "garbled",
+    }

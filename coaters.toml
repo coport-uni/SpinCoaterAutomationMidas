@@ -1,0 +1,23 @@
+# Coaters the web server drives: python -m spincoater_midas.server --config coaters.toml
+#
+# Each coater has a WIZ752SR serial-to-Ethernet board. Channel 0 (TCP
+# port 5000) is wired to DB9 "mainboard", channel 1 (port 5001) to DB9
+# "keypad"; both channels are TCP server, 19200 8-N-1, no flow control.
+# Give each board a fixed address (Static in the WIZnet configuration
+# tool, or a DHCP reservation on the router).
+
+# Limits for every coater; a [[coater]] table may override any of them.
+[limits]
+max_rpm = 3000       # highest speed a web request may ask for
+min_vacuum = 400     # a run stops if the vacuum reading falls below this
+start_vacuum = 400   # reading needed to start a run (not below min_vacuum)
+
+[[coater]]
+id = "coater1"       # used in URLs: lower-case letters, digits, - and _
+name = "Coater 1"
+host = "192.168.1.111"
+
+[[coater]]
+id = "coater2"
+name = "Coater 2"
+host = "192.168.1.112"

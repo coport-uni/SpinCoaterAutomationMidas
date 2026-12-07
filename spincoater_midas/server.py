@@ -1,26 +1,28 @@
-"""Control the spin coater from a web page over a REST API.
+"""Control one or more spin coaters from a web page over a REST API.
 
-One background thread owns both JP4 cables through a `Bridge`. It
-forwards frames so the keypad keeps working, and on a web request it
-counts down, runs one step from the PC, and goes back to forwarding.
-The same safety gates as ``bridge run`` apply: the vacuum must be on
-(switched from the keypad or the page) and hold a substrate, and the
-spindle must be still. A key press, a silent link, a vacuum drop or the
-web Stop button ends a run.
+Each coater has one background thread that owns its two JP4 lines (the
+two channels of its WIZ752SR) through a `Bridge`. It forwards frames so
+the keypad keeps working, and on a web request it counts down, runs one
+step from the PC, and goes back to forwarding. The same safety gates as
+``bridge run`` apply: the vacuum must be on (switched from the keypad or
+the page) and hold a substrate, and the spindle must be still. A key
+press, a silent link, a vacuum drop or the web Stop button ends a run.
 
 Run it with::
 
-    python3 -m spincoater_midas.server --keypad-port K --mainboard-port M
+    python -m spincoater_midas.server --config coaters.toml
 
-then open ``http://127.0.0.1:8000/`` in a browser on the same PC.
+then open ``http://127.0.0.1:8080/`` in a browser on the same PC.
 """
 
 import argparse
 import csv
 import datetime
+import re
 import threading
 import time
-from dataclasses import asdict, dataclass
+import tomllib
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -30,9 +32,9 @@ from pydantic import BaseModel, Field
 from spincoater_midas import bridge as bridge_module
 from spincoater_midas.bridge import (
     Bridge,
-    PortBusyError,
     RunResult,
-    open_port,
+    coater_urls,
+    connect,
 )
 from spincoater_midas.profile import StepProfile
 
@@ -43,6 +45,11 @@ default_max_rpm = 3000
 max_acceleration_seconds = 99.9
 max_hold_seconds = 999.9
 page_path = Path(__file__).with_name("web") / "index.html"
+# 8000 is often taken on Windows (the System process holds it on the
+# bench PC, 2026-12-07), so the page is served on 8080.
+default_web_port = 8080
+# A coater id goes into URLs, so keep it to plain characters.
+coater_id_pattern = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
 class VacuumRequest(BaseModel):
@@ -102,13 +109,23 @@ class Controller:
     calls in a loop; tests call it directly with a simulated clock.
 
     Args:
-        bridge: Bridge on the two JP4 cables.
+        bridge: Bridge on the two JP4 lines.
         settings: Speed and vacuum limits.
+        name: Name shown on the page.
+        address: Where the coater is reached, shown on the page.
     """
 
-    def __init__(self, bridge: Bridge, settings: Settings) -> None:
+    def __init__(
+        self,
+        bridge: Bridge,
+        settings: Settings,
+        name: str = "Coater",
+        address: str = "",
+    ) -> None:
         self.bridge = bridge
         self.settings = settings
+        self.name = name
+        self.address = address
         self.lock = threading.Lock()
         self.state = "forwarding"
         self.profile = None
@@ -244,6 +261,10 @@ class Controller:
                 "keypad": not bridge.is_quiet(bridge.last_command_time),
                 "mainboard": not bridge.is_quiet(bridge.last_status_time),
             },
+            "connected": {
+                "keypad": bridge.keypad.connected,
+                "mainboard": bridge.mainboard.connected,
+            },
             "ready_problem": bridge.ready_problem(self.settings.start_vacuum),
             "last_result": (
                 asdict(self.last_result) if self.last_result else None
@@ -271,52 +292,188 @@ class Controller:
             self.thread.join(timeout=5)
 
 
-def create_app(controller: Controller) -> FastAPI:
-    """Build the web app around a controller.
+@dataclass
+class CoaterConfig:
+    """One coater as listed in the config file.
+
+    Attributes:
+        id: Short name used in URLs, such as ``coater1``.
+        name: Name shown on the page.
+        keypad_port: URL or device of the keypad line.
+        mainboard_port: URL or device of the mainboard line.
+        settings: Speed and vacuum limits for this coater.
+    """
+
+    id: str
+    name: str
+    keypad_port: str
+    mainboard_port: str
+    settings: Settings = field(default_factory=Settings)
+
+
+def load_config(path: Path, defaults: Settings) -> list[CoaterConfig]:
+    """Read the coaters from a TOML file.
+
+    Each ``[[coater]]`` table needs ``id`` and either ``host`` (a
+    WIZ752SR: keypad on port 5001, mainboard on 5000) or both
+    ``keypad_port`` and ``mainboard_port``. ``name``, ``max_rpm``,
+    ``min_vacuum`` and ``start_vacuum`` are optional; the limits fall
+    back to the ``[limits]`` table, then to ``defaults``.
+
+    Raises:
+        ValueError: If the file lists no coater or one is incomplete.
+    """
+    # utf-8-sig: Windows Notepad may start the file with a byte order mark.
+    data = tomllib.loads(Path(path).read_text(encoding="utf-8-sig"))
+    shared = data.get("limits", {})
+    coaters = []
+    for table in data.get("coater", []):
+        coater_id = str(table.get("id", ""))
+        if not coater_id_pattern.match(coater_id):
+            raise ValueError(
+                f"coater id {coater_id!r}: use lower-case letters, digits, "
+                "'-' and '_'"
+            )
+        if any(c.id == coater_id for c in coaters):
+            raise ValueError(f"coater id {coater_id!r} is used twice")
+        keypad = table.get("keypad_port")
+        mainboard = table.get("mainboard_port")
+        if "host" in table:
+            keypad_url, mainboard_url = coater_urls(table["host"])
+            keypad = keypad or keypad_url
+            mainboard = mainboard or mainboard_url
+        if not (keypad and mainboard):
+            raise ValueError(
+                f"coater {coater_id!r} needs host, or keypad_port and "
+                "mainboard_port"
+            )
+
+        def limit(key, table=table):
+            return int(table.get(key, shared.get(key, getattr(defaults, key))))
+
+        min_vacuum = limit("min_vacuum")
+        start_vacuum = int(
+            table.get("start_vacuum", shared.get("start_vacuum", min_vacuum))
+        )
+        if start_vacuum < min_vacuum:
+            raise ValueError(
+                f"coater {coater_id!r}: start_vacuum is below min_vacuum"
+            )
+        coaters.append(
+            CoaterConfig(
+                id=coater_id,
+                name=str(table.get("name", coater_id)),
+                keypad_port=keypad,
+                mainboard_port=mainboard,
+                settings=Settings(limit("max_rpm"), min_vacuum, start_vacuum),
+            )
+        )
+    if not coaters:
+        raise ValueError(f"{path} lists no [[coater]]")
+    return coaters
+
+
+def create_app(controllers) -> FastAPI:
+    """Build the web app around one controller per coater.
 
     Args:
-        controller: The controller the endpoints act on.
+        controllers: Map from coater id to its controller; a single
+            controller is accepted too and gets the id ``coater1``.
 
     Returns:
         The FastAPI application.
     """
+    if isinstance(controllers, Controller):
+        controllers = {"coater1": controllers}
     app = FastAPI(title="SPIN-1200D web control")
+
+    def find(coater_id: str) -> Controller:
+        controller = controllers.get(coater_id)
+        if controller is None:
+            raise HTTPException(
+                status_code=404, detail=f"no coater {coater_id!r}"
+            )
+        return controller
+
+    def summary(coater_id: str, controller: Controller) -> dict:
+        return {
+            "id": coater_id,
+            "name": controller.name,
+            "address": controller.address,
+            **controller.status(),
+        }
 
     @app.get("/", include_in_schema=False)
     def page() -> FileResponse:
         return FileResponse(page_path)
 
-    @app.get("/api/status")
-    def get_status() -> dict:
-        """Live state, Set/Act speed, vacuum and link health."""
-        return controller.status()
+    @app.get("/api/coaters")
+    def get_coaters() -> list[dict]:
+        """Every coater: name, address and live state."""
+        return [summary(i, c) for i, c in controllers.items()]
 
-    @app.post("/api/run", status_code=202)
-    def post_run(request: RunRequest) -> dict:
+    @app.get("/api/coaters/{coater_id}/status")
+    def get_status(coater_id: str) -> dict:
+        """Live state, Set/Act speed, vacuum and link health."""
+        return summary(coater_id, find(coater_id))
+
+    @app.post("/api/coaters/{coater_id}/run", status_code=202)
+    def post_run(coater_id: str, request: RunRequest) -> dict:
         """Start one step after a 3 s countdown."""
+        controller = find(coater_id)
         profile = StepProfile(request.rpm, request.accel, request.hold)
         try:
             controller.request_run(profile)
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from None
-        return controller.status()
+        return summary(coater_id, controller)
 
-    @app.post("/api/vacuum")
-    def post_vacuum(request: VacuumRequest) -> dict:
+    @app.post("/api/coaters/{coater_id}/vacuum")
+    def post_vacuum(coater_id: str, request: VacuumRequest) -> dict:
         """Switch the vacuum on or off, as the keypad's VACUUM key does."""
+        controller = find(coater_id)
         try:
             controller.request_vacuum(request.on)
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from None
-        return controller.status()
+        return summary(coater_id, controller)
+
+    @app.post("/api/coaters/{coater_id}/stop")
+    def post_stop(coater_id: str) -> dict:
+        """Cancel the countdown or stop the run on one coater."""
+        controller = find(coater_id)
+        controller.request_stop()
+        return summary(coater_id, controller)
 
     @app.post("/api/stop")
-    def post_stop() -> dict:
-        """Cancel the countdown or stop the run."""
-        controller.request_stop()
-        return controller.status()
+    def post_stop_all() -> list[dict]:
+        """Cancel every countdown and stop every run."""
+        for controller in controllers.values():
+            controller.request_stop()
+        return [summary(i, c) for i, c in controllers.items()]
 
     return app
+
+
+def open_log(log_dir: Path | None, coater_id: str):
+    """Open a line-buffered CSV log for one coater, or return None.
+
+    Line buffering puts every row on disk at once, so a log survives a
+    killed server.
+    """
+    if log_dir is None:
+        return None, None
+    log_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    log_file = open(
+        log_dir / f"{stamp}_{coater_id}.csv", "w", newline="", buffering=1
+    )
+    log = LockedWriter(csv.writer(log_file))
+    log.writerow(["monotonic", "event", "detail"])
+    log.writerow(
+        [f"{time.monotonic():.3f}", "wall_clock", datetime.datetime.now()]
+    )
+    return log_file, log
 
 
 def main() -> None:
@@ -324,16 +481,27 @@ def main() -> None:
     import uvicorn
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--keypad-port", required=True)
-    parser.add_argument("--mainboard-port", required=True)
-    parser.add_argument("--log", help="CSV file for every frame and event")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        help="TOML file listing the coaters (see coaters.toml)",
+    )
+    parser.add_argument(
+        "--coater-host",
+        help="instead of --config: one WIZ752SR at this address",
+    )
+    parser.add_argument("--keypad-port", help="socket://HOST:PORT or device")
+    parser.add_argument("--mainboard-port", help="socket://HOST:PORT or device")
+    parser.add_argument(
+        "--log-dir", type=Path, help="folder for one CSV log per coater"
+    )
     parser.add_argument(
         "--host",
         default="127.0.0.1",
         help="address to listen on (default: this PC only; 0.0.0.0 opens "
         "it to the network, which has not been tested)",
     )
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--port", type=int, default=default_web_port)
     parser.add_argument("--max-rpm", type=int, default=default_max_rpm)
     parser.add_argument(
         "--min-vacuum", type=int, default=bridge_module.default_min_vacuum
@@ -343,28 +511,57 @@ def main() -> None:
     start_vacuum = args.start_vacuum or args.min_vacuum
     if start_vacuum < args.min_vacuum:
         parser.error("--start-vacuum must not be below --min-vacuum")
+    defaults = Settings(args.max_rpm, args.min_vacuum, start_vacuum)
 
-    log_file = open(args.log, "w", newline="") if args.log else None
-    log = LockedWriter(csv.writer(log_file)) if log_file else None
-    if log:
-        log.writerow(["monotonic", "event", "detail"])
-        log.writerow(
-            [f"{time.monotonic():.3f}", "wall_clock", datetime.datetime.now()]
+    if args.config:
+        try:
+            coaters = load_config(args.config, defaults)
+        except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+            parser.exit(1, f"error: {error}\n")
+    else:
+        keypad, mainboard = args.keypad_port, args.mainboard_port
+        if args.coater_host:
+            keypad_url, mainboard_url = coater_urls(args.coater_host)
+            keypad, mainboard = keypad or keypad_url, mainboard or mainboard_url
+        if not (keypad and mainboard):
+            parser.error(
+                "give --config, --coater-host, or --keypad-port and "
+                "--mainboard-port"
+            )
+        coaters = [CoaterConfig("coater1", "Coater 1", keypad, mainboard)]
+        coaters[0].settings = defaults
+
+    controllers = {}
+    log_files = []
+    for coater in coaters:
+        log_file, log = open_log(args.log_dir, coater.id)
+        if log_file:
+            log_files.append(log_file)
+        bridge = connect(
+            coater.keypad_port, coater.mainboard_port, log=log, lazy=True
+        )
+        controller = Controller(
+            bridge,
+            coater.settings,
+            name=coater.name,
+            address=coater.mainboard_port.rsplit(":", 1)[0].replace(
+                "socket://", ""
+            ),
+        )
+        controller.start()
+        controllers[coater.id] = controller
+        print(
+            f"{coater.id}: {coater.name}, keypad {coater.keypad_port}, "
+            f"mainboard {coater.mainboard_port}",
+            flush=True,
         )
     try:
-        ports = open_port(args.keypad_port), open_port(args.mainboard_port)
-    except PortBusyError as error:
-        parser.exit(1, f"error: {error}\n")
-    bridge = Bridge(*ports, log=log)
-    settings = Settings(args.max_rpm, args.min_vacuum, start_vacuum)
-    controller = Controller(bridge, settings)
-    controller.start()
-    try:
-        uvicorn.run(create_app(controller), host=args.host, port=args.port)
+        uvicorn.run(create_app(controllers), host=args.host, port=args.port)
     finally:
-        controller.close()
-        print(f"bad frames: {bridge.bad_frames}")
-        if log_file:
+        for coater_id, controller in controllers.items():
+            controller.close()
+            print(f"{coater_id}: bad frames {controller.bridge.bad_frames}")
+        for log_file in log_files:
             log_file.close()
 
 

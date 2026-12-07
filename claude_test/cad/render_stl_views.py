@@ -58,6 +58,11 @@ def render(triangles, normals, elevation, azimuth, light):
     height = int(points[:, :, 1].max()) + margin + 1
     depth = np.full((height, width), -np.inf)
     image = np.ones((height, width, 3))
+    # Depth cue: nearer surfaces are a little brighter, so faces that
+    # point the same way (a floor and a rim seen from the top) still
+    # read apart.
+    z_low, z_high = points[:, :, 2].min(), points[:, :, 2].max()
+    z_span = max(z_high - z_low, 1e-9)
     for index, corners in enumerate(points):
         if facing[index, 2] <= 0:
             continue
@@ -81,7 +86,8 @@ def render(triangles, normals, elevation, azimuth, light):
         hit = inside & (z > window)
         window[hit] = z[hit]
         shade = 0.3 + 0.7 * max(facing[index] @ light, 0)
-        image[top:bottom, left:right][hit] = base_color * shade
+        cue = 0.6 + 0.4 * (z[hit] - z_low) / z_span
+        image[top:bottom, left:right][hit] = base_color * shade * cue[:, None]
     return image
 
 

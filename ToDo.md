@@ -858,4 +858,4 @@ are not programs and stay where they are.
 - [x] Update the Quickstart link, "Where to find things" and
       `claude_test/README.md`; add a "Vendor material" note as in the
       reference repo
-- [ ] Check every link; commit, PR, merge
+- [x] Check every link; commit, PR, merge (PR #22)

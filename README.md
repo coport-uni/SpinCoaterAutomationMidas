@@ -22,7 +22,7 @@ channel 1 to the DB9 on the keypad side.
 | Channel #1 (RS-232C-2) | 5001 | keypad | keypad |
 
 **2. Set up the board** with the WIZnet S2E Configuration Tool
-([claude_test/wiz752sr/wizconfig_s2e_tool_1.6.3_signed.exe](claude_test/wiz752sr/wizconfig_s2e_tool_1.6.3_signed.exe),
+([utils/wizconfig_s2e_tool_1.6.3_signed.exe](utils/wizconfig_s2e_tool_1.6.3_signed.exe),
 Windows): Device Search, pick the board, change these, Apply Settings.
 Close the tool's Terminal afterwards: a channel takes one client at a
 time.
@@ -131,6 +131,7 @@ the raw evidence is linked in each section.
 13. [Open questions](#open-questions)
 14. [Glossary](#glossary)
 15. [Where to find things](#where-to-find-things)
+16. [Vendor material](#vendor-material)
 
 ## Software
 
@@ -810,9 +811,15 @@ error: socket://192.168.1.115:5001 refused the connection; is the bridge, the se
 | [docs/front_panel_operation.md](docs/front_panel_operation.md) | Panel keys, editing, deleting steps |
 | [docs/media/index.md](docs/media/index.md) | Every recorded video and still, with times |
 | [hardware/](hardware/) | CAD for printed parts (DB9 dual bracket) |
-| [claude_test/wiz752sr/](claude_test/wiz752sr/) | WIZnet configuration tool, loopback test, run check, Ethernet bench sessions |
+| [utils/](utils/) | Vendor Windows programs: WIZnet S2E Configuration Tool (sets up the WIZ752SR boards) |
+| [claude_test/wiz752sr/](claude_test/wiz752sr/) | Loopback test, run check, Ethernet bench sessions |
 | [claude_test/README.md](claude_test/README.md) | Index of test tools and sessions |
 | [ToDo.md](ToDo.md) | Task history |
 
 Related project: the similar approach on a Laurell spin coater,
 [SpinCoaterAutomationLaurell](https://github.com/coport-uni/SpinCoaterAutomationLaurell).
+
+## Vendor material
+
+The program in `utils/` belongs to its maker, WIZnet
+(<https://www.wiznet.io>). Check their site for newer versions.

@@ -841,3 +841,21 @@ WIZ752SR mounted under the orange DB9 bracket (adapters labelled
   - Case: moved to `hardware/`; 119.6 x 91.6 x 21.0 mm, 55.3 cm^3,
     four standoffs; views rendered with a depth cue added to
     `render_stl_views.py` (the top view was one flat colour).
+
+## Vendor programs in `utils/`
+
+### Background
+User request (2026-12-15): "https://github.com/coport-uni/AiCMotorController
+이 깃허브처럼 exe 같은 실행파일이나 보조 파일들을 utils 폴더에 모아서
+정리해줘". AiCMotorController keeps its vendor Windows programs (.exe,
+.msi) in a top-level `utils/` and lists it in the README. Here the only
+such file is the WIZnet S2E Configuration Tool, now in
+`claude_test/wiz752sr/`. CAD (`hardware/`), test data and session logs
+are not programs and stay where they are.
+
+### Tasks
+- [x] `git mv` the WIZnet tool to `utils/`
+- [x] Update the Quickstart link, "Where to find things" and
+      `claude_test/README.md`; add a "Vendor material" note as in the
+      reference repo
+- [x] Check every link; commit, PR, merge (PR #22)
